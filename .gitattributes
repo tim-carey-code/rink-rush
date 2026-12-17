@@ -1,0 +1,13 @@
+# Normalize line endings for Godot text resources and scripts
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ogg binary
+*.wav binary
+*.mp3 binary
+*.glb binary
+*.gltf binary
+*.ttf binary
+*.otf binary

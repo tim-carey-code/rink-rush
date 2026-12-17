@@ -1,0 +1,512 @@
+extends Node2D
+## Renders the authoritative sim, runs it locally (bot match) or follows
+## server snapshots (online). Owns HUD, touch controls and event sounds.
+
+enum Mode { LOCAL, ONLINE }
+
+const TEAM_COLORS := [Color("2f7fd6"), Color("e2622f")]
+const TEAM_DARK := [Color("1d4f85"), Color("8f3a18")]
+const ICE := Color("eef3f7")
+const BOARDS := Color("16222e")
+const RED_LINE := Color("d64550")
+const BLUE_LINE := Color("3a6fd8")
+const VIEW_W := 1280.0
+const VIEW_H := 720.0
+const SNAP_DELAY := 0.09    # interpolation buffer (seconds)
+
+var mode: int = Mode.LOCAL
+var sim: Sim
+var ai: SimAI
+var my_team := 0
+var player_input := PlayerInput.new()
+
+# fixed-step local ticking
+var _acc := 0.0
+
+# online interpolation state
+var net: Node = null              # MatchNet (scripts/net/net_client.gd)
+var _snaps: Array = []            # [{t, players:[[x,y],...], puck:[x,y]}]
+var _local_time := 0.0
+
+# fx
+var _flash := 0.0                 # white flash on goal
+var _shake := 0.0
+var _banner := ""                 # big center text
+var _banner_t := 0.0
+var _banner_col := Color.WHITE
+var _last_shoot_held := false
+var _over := false
+
+@onready var hud_layer: CanvasLayer = $HUD
+
+func setup_local() -> void:
+	mode = Mode.LOCAL
+	sim = Sim.new()
+	ai = SimAI.new(sim)
+	ai.set_human(sim.active[0])
+
+func setup_online(net_client: Node, team: int) -> void:
+	mode = Mode.ONLINE
+	net = net_client
+	my_team = team
+	sim = Sim.new()
+	net.snapshot_received.connect(_on_snapshot)
+	net.event_received.connect(_on_net_event)
+	net.opponent_state.connect(_on_opponent_state)
+
+func _ready() -> void:
+	scale = Vector2(0.67, 0.67)
+	position = Vector2(VIEW_W / 2.0, VIEW_H / 2.0 + 10.0)
+	_build_hud()
+	var online: bool = get_tree().get_meta("match_mode", "local") == "online" \
+		and get_tree().root.has_node("Net") \
+		and get_tree().root.get_node("Net").my_slot >= 0
+	if online:
+		var net := get_tree().root.get_node("Net")
+		setup_online(net, net.my_team)
+		_set_banner("WAITING FOR SERVER...", Color.WHITE, 1.0)
+	else:
+		setup_local()
+
+func _process(delta: float) -> void:
+	_local_time += delta
+	_flash = maxf(0.0, _flash - delta * 2.0)
+	_shake = maxf(0.0, _shake - delta * 3.0)
+	if _banner_t > 0.0:
+		_banner_t -= delta
+	queue_redraw()
+	_update_hud()
+
+func _physics_process(_dt: float) -> void:
+	if sim == null:
+		return
+	if mode == Mode.LOCAL:
+		_acc += get_physics_process_delta_time()
+		var steps := 0
+		while _acc >= Sim.TICK and steps < 4:
+			_acc -= Sim.TICK
+			var inputs := ai.gather_inputs(Sim.TICK)
+			var hslot: int = sim.active[my_team]
+			ai.set_human(hslot)
+			inputs[hslot] = player_input.gather()
+			sim.step(Sim.TICK, inputs)
+			_consume_events()
+			steps += 1
+		# quick rematch after a finished local match
+		if sim.match_over and Input.is_action_just_pressed("pass"):
+			setup_local()
+	elif mode == Mode.ONLINE and net != null:
+		net.latest_intent = player_input.gather()
+		# quick rematch
+		if sim.match_over and Input.is_action_just_pressed("pass"):
+			net.send_rematch()
+
+# ---------------- events ----------------
+
+func _consume_events() -> void:
+	for e in sim.events:
+		_handle_event(e)
+
+func _on_net_event(e: Dictionary) -> void:
+	_handle_event(e)
+
+func _on_opponent_state(state: String) -> void:
+	match state:
+		"opponent_left":
+			_set_banner("OPPONENT LEFT — waiting for a new one", Color("ff9c5c"), 4.0)
+		"rematch_request":
+			_set_banner("OPPONENT WANTS A REMATCH — press E to accept", Color("ffd85c"), 3.0)
+
+func _handle_event(e: Dictionary) -> void:
+	match e.kind:
+		"goal":
+			Sfx.play("horn", -2.0)
+			_flash = 1.0
+			_shake = 1.0
+			_set_banner("GOAL!", Color("ffd85c"), 2.0)
+		"whistle":
+			Sfx.play("whistle")
+			_set_banner("WHISTLE!", Color.WHITE, 1.2)
+		"penalty":
+			Sfx.play("penalty")
+			var who := "HOME" if e.team == 0 else "AWAY"
+			_set_banner("PENALTY  %s  (interference)" % who, Color("ff9c5c"), 1.8)
+		"shot":
+			Sfx.play("shot", -4.0, 0.9 + e.power * 0.3)
+		"pass":
+			Sfx.play("pass", -6.0)
+		"poke":
+			Sfx.play("hit", -3.0)
+		"drop":
+			Sfx.play("drop", -4.0)
+		"period":
+			Sfx.play("buzzer", -2.0)
+			_set_banner("PERIOD %d" % e.period, Color.WHITE, 1.6)
+		"ot_start":
+			Sfx.play("buzzer", -2.0)
+			_set_banner("SUDDEN DEATH OVERTIME", Color("ff9c5c"), 2.2)
+		"match_over":
+			_over = true
+			Sfx.play("buzzer", -2.0)
+			var txt := "TIE GAME"
+			if e.winner >= 0:
+				if mode == Mode.ONLINE:
+					txt = "YOU WIN!" if e.winner == my_team else "YOU LOSE"
+				else:
+					txt = "YOU WIN!" if e.winner == 0 else "BOTS WIN!"
+			_set_banner(txt, Color("ffd85c"), 6.0)
+		"switch":
+			Sfx.play("pass", -10.0, 1.3)
+		"goalie_hold":
+			Sfx.play("hit", -8.0, 0.7)
+		"clear":
+			Sfx.play("pass", -4.0, 0.8)
+		"restart", "start":
+			_snaps.clear()
+			_over = false
+			_set_banner("MATCH START", Color.WHITE, 1.4)
+			Sfx.play("drop")
+		"opponent_left":
+			pass
+
+func _set_banner(txt: String, col: Color, t: float) -> void:
+	_banner = txt
+	_banner_t = t
+	_banner_col = col
+
+# ---------------- online snapshots ----------------
+
+func _on_snapshot(snap: Dictionary) -> void:
+	_snaps.append(snap)
+	while _snaps.size() > 20:
+		_snaps.pop_front()
+	# mirror rule state into the local sim copy for HUD display
+	sim.score = [snap.score[0], snap.score[1]]
+	sim.clock = snap.clock
+	sim.period = snap.period
+	sim.phase = snap.phase
+	sim.phase_t = snap.phase_t
+	sim.overtime = snap.overtime
+	sim.match_over = snap.match_over
+	sim.winner = snap.winner
+	sim.active = [snap.active[0], snap.active[1]]
+	for i in snap.boxed.size():
+		sim.players[i].in_box = snap.boxed[i]
+	sim.penalties.clear()
+	for p in snap.penalties:
+		var pen := Sim.Penalty.new()
+		pen.team = p.team
+		pen.slot = p.slot
+		pen.time_left = p.time_left
+		sim.penalties.append(pen)
+
+## Interpolated entity positions for rendering.
+func _render_state() -> Dictionary:
+	var out := {"players": [], "puck": Vector2.ZERO, "charge": 0.0}
+	if mode == Mode.LOCAL or sim == null:
+		for p in sim.players:
+			out.players.append([p.pos, p])
+		out.puck = Vector2(sim.puck.pos)
+		var hs: int = sim.active[my_team]
+		out.charge = sim.players[hs].charge
+		return out
+	if _snaps.is_empty():
+		for p in sim.players:
+			out.players.append([p.pos, p])
+		out.puck = Vector2(sim.puck.pos)
+		return out
+	var rt := _local_time - SNAP_DELAY
+	var a: Dictionary = _snaps[0]
+	var b: Dictionary = _snaps[0]
+	for s in _snaps:
+		if s.t <= rt:
+			a = s
+		if s.t >= rt:
+			b = s
+			break
+	if b.t < rt:
+		b = a
+	var f := 0.0 if b.t <= a.t else clampf((rt - a.t) / maxf(0.001, b.t - a.t), 0.0, 1.0)
+	for i in a.players.size():
+		var pa: Vector2 = Vector2(a.players[i][0], a.players[i][1])
+		var pb: Vector2 = Vector2(b.players[i][0], b.players[i][1])
+		var pos := pa.lerp(pb, f)
+		var p: Sim.Player = sim.players[i]
+		p.pos = pos
+		p.in_box = a.boxed[i] if i < a.boxed.size() else p.in_box
+		out.players.append([pos, p])
+	out.puck = Vector2(a.puck[0], a.puck[1]).lerp(Vector2(b.puck[0], b.puck[1]), f)
+	out.charge = b.charge
+	return out
+
+# ---------------- drawing ----------------
+
+func _draw() -> void:
+	if sim == null:
+		return
+	var st := _render_state()
+	var shake := Vector2.ZERO
+	if _shake > 0.0:
+		shake = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 8.0 * _shake
+	_draw_rink()
+	var hs: int = sim.active[my_team]
+	for item in st.players:
+		var pos: Vector2 = item[0]
+		var p: Sim.Player = item[1]
+		if p.in_box:
+			_draw_boxed(p)
+			continue
+		_draw_player(pos, p, p.slot == hs, st.charge if p.slot == hs else 0.0)
+	_draw_puck(st.puck, st.players)
+	if _flash > 0.0:
+		draw_rect(Rect2(Vector2(-1050, -560), Vector2(2100, 1120)), Color(1, 1, 1, 0.35 * _flash))
+	# shake by offsetting? Node2D has no offset in _draw; apply via position
+	position = Vector2(VIEW_W / 2.0, VIEW_H / 2.0 + 10.0) + shake
+
+func _draw_rink() -> void:
+	var hw := Sim.HALF_X + 26.0
+	var hh := Sim.HALF_Y + 26.0
+	# boards (outer)
+	draw_colored_polygon(_round_rect_points(hw, hh, Sim.CORNER + 26.0), BOARDS)
+	# ice
+	draw_colored_polygon(_round_rect_points(hw - 8.0, hh - 8.0, Sim.CORNER), ICE)
+	# center red line
+	draw_line(Vector2(0, -hh + 8), Vector2(0, hh - 8), Color(RED_LINE, 0.85), 6.0)
+	# blue lines
+	for sx in [-1.0, 1.0]:
+		draw_line(Vector2(sx * 460.0, -hh + 8), Vector2(sx * 460.0, hh - 8), Color(BLUE_LINE, 0.7), 6.0)
+	# faceoff circles + dots
+	draw_circle(Vector2.ZERO, 7.0, RED_LINE)
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			var c := Vector2(sx * 570.0, sy * 290.0)
+			draw_arc(c, 84.0, 0, TAU, 40, Color(BLUE_LINE, 0.65), 4.0)
+			draw_circle(c, 6.0, RED_LINE)
+	# goal creases + nets
+	for sx in [-1.0, 1.0]:
+		var gx: float = sx * Sim.GOAL_LINE_X
+		var dir := Vector2(-sx, 0)
+		# crease arc
+		if sx > 0:
+			draw_arc(Vector2(gx, 0), Sim.CREASE_R, PI * 0.5, PI * 1.5, 32, RED_LINE, 4.0)
+		else:
+			draw_arc(Vector2(gx, 0), Sim.CREASE_R, -PI * 0.5, PI * 0.5, 32, RED_LINE, 4.0)
+		draw_line(Vector2(gx, -Sim.CREASE_R), Vector2(gx, -Sim.GOAL_MOUTH_HALF), RED_LINE, 3.0)
+		draw_line(Vector2(gx, Sim.CREASE_R), Vector2(gx, Sim.GOAL_MOUTH_HALF), RED_LINE, 3.0)
+		# goal line
+		draw_line(Vector2(gx, -hh + 8), Vector2(gx, hh - 8), Color(RED_LINE, 0.6), 4.0)
+		# net
+		var back: float = gx + sx * Sim.NET_DEPTH
+		draw_line(Vector2(gx, -Sim.GOAL_MOUTH_HALF), Vector2(back, -Sim.GOAL_MOUTH_HALF), BOARDS, 6.0)
+		draw_line(Vector2(back, -Sim.GOAL_MOUTH_HALF), Vector2(back, Sim.GOAL_MOUTH_HALF), BOARDS, 6.0)
+		draw_line(Vector2(back, Sim.GOAL_MOUTH_HALF), Vector2(gx, Sim.GOAL_MOUTH_HALF), BOARDS, 6.0)
+		draw_rect(Rect2(Vector2(minf(gx, back), -Sim.GOAL_MOUTH_HALF), Vector2(Sim.NET_DEPTH, Sim.GOAL_MOUTH_HALF * 2.0)), Color(BOARDS, 0.15))
+
+func _round_rect_points(hw: float, hh: float, r: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	var cx := hw - r
+	var cy := hh - r
+	var corners := [
+		[Vector2(cx, cy), 0.0], [Vector2(-cx, cy), PI * 0.5],
+		[Vector2(-cx, -cy), PI], [Vector2(cx, -cy), PI * 1.5],
+	]
+	for c in corners:
+		var center: Vector2 = c[0]
+		var a0: float = c[1]
+		for i in 13:
+			var a := a0 + (PI * 0.5) * i / 12.0
+			pts.append(center + Vector2(cos(a), sin(a)) * r)
+	return pts
+
+func _draw_player(pos: Vector2, p: Sim.Player, controlled: bool, charge: float) -> void:
+	var col: Color = TEAM_COLORS[p.team]
+	var dark: Color = TEAM_DARK[p.team]
+	var r := Sim.GOALIE_R if p.is_goalie else Sim.SKATER_R
+	if p.stun > 0.0:
+		col = Color(col, 0.5)
+	if p.check_t > 0.0:
+		# motion streak
+		draw_line(pos - p.facing * 34.0, pos - p.facing * 12.0, Color(1, 1, 1, 0.5), 8.0)
+	draw_circle(pos, r + 3.0, dark)
+	draw_circle(pos, r, col)
+	# stick
+	var stick_end := pos + p.facing * (r + 22.0)
+	draw_line(pos + p.facing * r * 0.7, stick_end, Color("5a3a1e"), 5.0)
+	if p.is_goalie:
+		draw_circle(pos, r * 0.45, dark)
+	else:
+		var f := ThemeDB.fallback_font
+		draw_string(f, pos + Vector2(-9, 7), str(p.slot % 2 + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
+	if controlled:
+		var pulse := 0.7 + 0.3 * sin(_local_time * 6.0)
+		draw_arc(pos, r + 9.0, 0, TAU, 40, Color(1, 1, 1, 0.9 * pulse), 4.0)
+		draw_polygon(PackedVector2Array([pos + Vector2(0, -r - 26), pos + Vector2(-9, -r - 14), pos + Vector2(9, -r - 14)]), PackedColorArray([Color(1, 1, 1, 0.9)]))
+		if charge > 0.0:
+			draw_arc(pos, r + 14.0, -PI * 0.5, -PI * 0.5 + TAU * charge, 32, Color("ffd85c"), 6.0)
+
+func _draw_boxed(p: Sim.Player) -> void:
+	var pos := sim.box_pos(p.team)
+	draw_circle(pos, Sim.SKATER_R, Color(TEAM_COLORS[p.team], 0.35))
+	var f := ThemeDB.fallback_font
+	draw_string(f, pos + Vector2(-40, -34), "%d s" % int(ceil(maxf(0.0, _penalty_left(p)))), HORIZONTAL_ALIGNMENT_CENTER, 80, 18, Color.WHITE)
+	draw_string(f, pos + Vector2(-40, 50), "PENALTY BOX", HORIZONTAL_ALIGNMENT_CENTER, 80, 13, Color(1, 1, 1, 0.7))
+
+func _penalty_left(p: Sim.Player) -> float:
+	for pen in sim.penalties:
+		if pen.slot == p.slot:
+			return pen.time_left
+	return 0.0
+
+func _draw_puck(pos: Vector2, players: Array) -> void:
+	var carried := false
+	for item in players:
+		var p: Sim.Player = item[1]
+		if sim.puck.carrier == p.slot:
+			carried = true
+	draw_circle(pos + Vector2(1.5, 1.5), Sim.PUCK_R, Color(0, 0, 0, 0.25))
+	draw_circle(pos, Sim.PUCK_R, Color("111111"))
+	draw_circle(pos + Vector2(-2.5, -2.5), Sim.PUCK_R * 0.3, Color(1, 1, 1, 0.6 if carried else 0.85))
+
+# ---------------- HUD ----------------
+
+var lbl_score: Label
+var lbl_clock: Label
+var lbl_period: Label
+var banner: Label
+var lbl_hint: Label
+var pp_label: Label
+
+func _build_hud() -> void:
+	var f := ThemeDB.fallback_font
+	lbl_score = _mk_label(Vector2(0, 6), 44, Color.WHITE)
+	lbl_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_score.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	lbl_clock = _mk_label(Vector2(0, 56), 26, Color("ffd85c"))
+	lbl_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_clock.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	lbl_period = _mk_label(Vector2(10, 10), 20, Color(1, 1, 1, 0.85))
+	pp_label = _mk_label(Vector2(0, 92), 18, Color("ff9c5c"))
+	pp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pp_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	banner = _mk_label(Vector2(0, 250), 64, Color.WHITE)
+	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	banner.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	lbl_hint = _mk_label(Vector2(0, 680), 15, Color(1, 1, 1, 0.55))
+	lbl_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl_hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	lbl_hint.text = "WASD/Stick move  ·  Click/A hold = shoot (hold to charge)  ·  E/B pass  ·  F/X check  ·  Q/Y switch"
+	_build_touch()
+
+func _mk_label(pos: Vector2, size: int, col: Color) -> Label:
+	var l := Label.new()
+	var ls := LabelSettings.new()
+	ls.font_size = size
+	ls.font_color = col
+	ls.outline_size = 8
+	ls.outline_color = Color(0, 0, 0, 0.85)
+	l.label_settings = ls
+	l.position = pos
+	l.size = Vector2(VIEW_W, size + 18)
+	hud_layer.add_child(l)
+	return l
+
+func _update_hud() -> void:
+	if sim == null:
+		return
+	lbl_score.text = "%d   :   %d" % [sim.score[0], sim.score[1]]
+	var t := int(ceil(sim.clock))
+	lbl_clock.text = "%d:%02d" % [t / 60, t % 60]
+	if sim.overtime:
+		lbl_period.text = "OVERTIME — next goal wins"
+	else:
+		lbl_period.text = "PERIOD %d / 3" % sim.period
+	var pp := ""
+	for pen in sim.penalties:
+		pp += "%s player in box %ds%s" % ["HOME" if pen.team == 0 else "AWAY", int(ceil(pen.time_left)), "   "]
+	pp_label.text = pp
+	banner.text = _banner if _banner_t > 0.0 else ""
+	banner.label_settings.font_color = _banner_col
+	if sim.match_over:
+		if mode == Mode.ONLINE:
+			lbl_hint.text = "Press E / B to vote rematch · Esc to menu"
+		else:
+			lbl_hint.text = "Press E / B for instant rematch · Esc to menu"
+	elif sim.phase == Sim.Phase.FACEOFF_WAIT:
+		banner.text = "READY..." if _banner_t <= 0.0 else _banner
+		if _banner_t <= 0.0:
+			banner.label_settings.font_color = Color.WHITE
+
+# ---------------- touch ----------------
+
+var _touch_ids := {}
+var _stick_origin := Vector2.ZERO
+var _stick_vec := Vector2.ZERO
+
+func _build_touch() -> void:
+	# Simple on-screen buttons; visible only on touch devices.
+	if not DisplayServer.is_touchscreen_available():
+		return
+	var defs := [
+		["SHOOT", Vector2(1080, 560), Color("ffd85c")],
+		["PASS", Vector2(960, 620), Color("7fd65c")],
+		["CHECK", Vector2(1160, 640), Color("e2622f")],
+		["SWITCH", Vector2(860, 540), Color("7fb0ff")],
+	]
+	for d in defs:
+		var b := Button.new()
+		b.text = d[0]
+		b.position = d[1] - Vector2(44, 28)
+		b.size = Vector2(88, 56)
+		var key: String = d[0]
+		b.button_down.connect(func():
+			if key == "SHOOT": player_input.touch_shoot = true
+			elif key == "PASS": player_input.touch_pass = true
+			elif key == "CHECK": player_input.touch_check = true
+			elif key == "SWITCH": player_input.touch_switch = true)
+		b.button_up.connect(func():
+			if key == "SHOOT": player_input.touch_shoot = false
+			elif key == "PASS": player_input.touch_pass = false
+			elif key == "CHECK": player_input.touch_check = false
+			elif key == "SWITCH": player_input.touch_switch = false)
+		hud_layer.add_child(b)
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		player_input.mouse_on = true
+		player_input.use_mouse_aim = true
+		player_input.mouse_aim = _to_world(event.position)
+		player_input.external_aim = _aim_from_mouse()
+	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
+		player_input.use_mouse_aim = not player_input.use_mouse_aim
+	# touch stick: left half drag
+	if event is InputEventScreenTouch:
+		if event.pressed and event.position.x < VIEW_W * 0.5:
+			_touch_ids[event.index] = true
+			_stick_origin = event.position
+			_stick_vec = Vector2.ZERO
+		elif not event.pressed and _touch_ids.has(event.index):
+			_touch_ids.erase(event.index)
+			_stick_vec = Vector2.ZERO
+			player_input.touch_move = Vector2.ZERO
+	elif event is InputEventScreenDrag and _touch_ids.has(event.index):
+		var v: Vector2 = (event.position - _stick_origin) / 90.0
+		_stick_vec = v.limit_length(1.0)
+		_touch_move = _stick_vec
+	# reload / quit shortcuts
+	if event.is_action_pressed("ui_cancel"):
+		get_tree().change_scene_to_file("res://scenes/main.tscn")
+
+var _touch_move := Vector2.ZERO
+
+func _aim_from_mouse() -> Vector2:
+	if sim == null:
+		return Vector2.ZERO
+	var hs: int = sim.active[my_team]
+	var pp: Vector2 = sim.players[hs].pos
+	var d: Vector2 = player_input.mouse_aim - pp
+	return d.normalized() if d.length() > 12.0 else Vector2.ZERO
+
+func _to_world(screen: Vector2) -> Vector2:
+	# view node sits centered with scale 0.67; invert
+	var scale := 0.67
+	return (screen - Vector2(VIEW_W / 2.0, VIEW_H / 2.0 + 10.0)) / scale

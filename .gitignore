@@ -1,0 +1,26 @@
+# Godot 4+ specific ignores
+.godot/
+*.translation
+
+# Mono-specific ignores
+.mono/
+data_*/
+mono_crash.*.json
+
+# Build scratch and caches
+.cache/
+.shots/*
+!.shots/m700.png
+server.log
+*.log
+
+# Desktop/server binaries (rebuild with export presets)
+build/server/
+
+# System / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/

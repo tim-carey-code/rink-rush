@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3 uid="uid://server0rinkrush"]
+
+[ext_resource type="Script" path="res://scripts/net/net.gd" id="1"]
+
+[node name="Net" type="Node"]
+script = ExtResource("1")
+role = "server"
