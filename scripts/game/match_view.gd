@@ -23,6 +23,8 @@ enum F { GLIDE, STRIDE_A, STRIDE_B, STRIDE_C, STRIDE_D, WINDUP, FOLLOW, CHECK, D
 enum G { STANCE, BUTTERFLY, GLOVE }
 const STRIDE := [F.STRIDE_A, F.STRIDE_B, F.STRIDE_C, F.STRIDE_D]
 const STRIDE_LEN := 26.0           # world units skated per stride frame
+# per-slot animation state: {angle, prev, speed, stride, shot, check, down, save}
+var _anim := {}
 
 var mode: int = Mode.LOCAL
 var sim: Sim
@@ -49,8 +51,6 @@ var _over := false
 var _human_slot := 0
 var _sub := ""                    # smaller explanation line under the banner
 var _sub_t := 0.0
-# per-slot animation state: {angle, prev, speed, stride, shot, check, down, save}
-var _anim := {}
 
 @onready var hud_layer: CanvasLayer = $HUD
 
