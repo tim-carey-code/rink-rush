@@ -39,6 +39,8 @@ var _over := false
 var _human_slot := 0
 var _sub := ""                    # smaller explanation line under the banner
 var _sub_t := 0.0
+var _ad_pending := false          # CrazyGames: show a midgame ad at the next safe point
+var _ad_after_goal := false
 
 @onready var hud_layer: CanvasLayer = $HUD
 
@@ -70,6 +72,7 @@ func _ready() -> void:
 		_set_banner("WAITING FOR SERVER...", Color.WHITE, 1.0)
 	else:
 		setup_local()
+	CrazySDK.set_gameplay(true)
 
 func _process(delta: float) -> void:
 	_local_time += delta
@@ -99,16 +102,34 @@ func _physics_process(_dt: float) -> void:
 			sim.step(Sim.TICK, inputs)
 			_consume_events()
 			steps += 1
+		# CrazyGames midgame ad at a natural break (after a goal / between periods).
+		# The SDK pauses the tree while it runs and enforces its own 3-minute cooldown.
+		if _ad_pending:
+			_ad_pending = false
+			CrazySDK.request_midgame()
 		# quick rematch after a finished local match
 		if sim.match_over and Input.is_action_just_pressed("pass"):
-			setup_local()
+			_rematch()
 	elif mode == Mode.ONLINE and net != null:
 		var me: int = sim.active[my_team]
 		_human_slot = me
 		net.latest_intent = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
 		# quick rematch
 		if sim.match_over and Input.is_action_just_pressed("pass"):
+			_rematch()
+
+## Rematch after a finished match. Local matches get a midgame ad first.
+func _rematch() -> void:
+	if mode == Mode.ONLINE:
+		if net != null:
 			net.send_rematch()
+		return
+	if CrazySDK.ad_in_progress:
+		return
+	CrazySDK.request_midgame(func():
+		setup_local()
+		_over = false
+		CrazySDK.set_gameplay(true))
 
 # ---------------- events ----------------
 
@@ -133,6 +154,12 @@ func _handle_event(e: Dictionary) -> void:
 			_flash = 1.0
 			_shake = 1.0
 			_set_banner("GOAL!", Color("ffd85c"), 2.0)
+			if mode == Mode.LOCAL and not sim.match_over:
+				_ad_after_goal = true
+		"faceoff":
+			if _ad_after_goal:
+				_ad_after_goal = false
+				_ad_pending = true
 		"whistle":
 			Sfx.play("whistle")
 			if _banner_t <= 0.0:
@@ -167,6 +194,9 @@ func _handle_event(e: Dictionary) -> void:
 		"period":
 			Sfx.play("buzzer", -2.0)
 			_set_banner("PERIOD %d" % e.period, Color.WHITE, 1.6)
+			if mode == Mode.LOCAL:
+				_ad_pending = true
+				_ad_after_goal = false
 		"ot_start":
 			Sfx.play("buzzer", -2.0)
 			_set_banner("SUDDEN DEATH OVERTIME", Color("ff9c5c"), 2.2)
@@ -180,6 +210,9 @@ func _handle_event(e: Dictionary) -> void:
 				else:
 					txt = "YOU WIN!" if e.winner == 0 else "BOTS WIN!"
 			_set_banner(txt, Color("ffd85c"), 6.0)
+			CrazySDK.set_gameplay(false)
+			if e.winner >= 0 and e.winner == my_team:
+				CrazySDK.happytime()
 		"switch":
 			Sfx.play("pass", -10.0, 1.3)
 		"goalie_hold":
@@ -189,6 +222,7 @@ func _handle_event(e: Dictionary) -> void:
 		"restart", "start":
 			_snaps.clear()
 			_over = false
+			CrazySDK.set_gameplay(true)
 			_set_banner("MATCH START", Color.WHITE, 1.4)
 			Sfx.play("drop")
 		"opponent_left":
@@ -482,7 +516,7 @@ func _update_hud() -> void:
 ## What the two main buttons do right now.
 func _context_hint() -> String:
 	if sim.match_over:
-		return "E / B: %s   ·   Esc: menu" % ("vote rematch" if mode == Mode.ONLINE else "rematch")
+		return "E / B: %s   ·   M: menu" % ("vote rematch" if mode == Mode.ONLINE else "rematch")
 	var me: int = sim.active[my_team]
 	if me < 0:
 		return ""
@@ -505,9 +539,16 @@ var _stick_origin := Vector2.ZERO
 var _stick_vec := Vector2.ZERO
 
 func _build_touch() -> void:
-	# Simple on-screen buttons; visible only on touch devices.
-	if not DisplayServer.is_touchscreen_available():
+	# Simple on-screen buttons; visible only on phones and tablets (CrazyGames
+	# device type when the SDK is present, touch support otherwise).
+	if not CrazySDK.wants_touch_controls():
 		return
+	var menu := Button.new()
+	menu.text = "MENU"
+	menu.position = Vector2(1160, 8)
+	menu.size = Vector2(100, 48)
+	menu.pressed.connect(_to_menu)
+	hud_layer.add_child(menu)
 	var defs := [
 		["SHOOT", Vector2(1080, 560), Color("ffd85c")],
 		["PASS", Vector2(960, 620), Color("7fd65c")],
@@ -522,7 +563,9 @@ func _build_touch() -> void:
 		var key: String = d[0]
 		b.button_down.connect(func():
 			if key == "SHOOT": player_input.touch_shoot = true
-			elif key == "PASS": player_input.touch_pass = true
+			elif key == "PASS":
+				player_input.touch_pass = true
+				if sim != null and sim.match_over: _rematch()
 			elif key == "CHECK": player_input.touch_check = true
 			elif key == "SWITCH": player_input.touch_switch = true)
 		b.button_up.connect(func():
@@ -549,9 +592,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		var v: Vector2 = (event.position - _stick_origin) / 90.0
 		_stick_vec = v.limit_length(1.0)
 		player_input.touch_move = _stick_vec
-	# reload / quit shortcuts
-	if event.is_action_pressed("ui_cancel"):
-		get_tree().change_scene_to_file("res://scenes/main.tscn")
+	# Back to menu. M works everywhere; Esc also exits browser fullscreen, so
+	# it can't be the only way out on CrazyGames.
+	if event.is_action_pressed("ui_cancel") \
+		or (event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M):
+		_to_menu()
+
+func _to_menu() -> void:
+	if CrazySDK.ad_in_progress:
+		return
+	CrazySDK.set_gameplay(false)
+	get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
 func _to_world(screen: Vector2) -> Vector2:
