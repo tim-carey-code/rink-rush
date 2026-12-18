@@ -38,7 +38,7 @@ they do right now.
 | **Call for a pass** (your teammate has the puck) | Space or E | A or B | — |
 | Aim | the way you skate, or the mouse if you just moved it | Right stick | Mouse |
 | Rematch after a game | E | B | — |
-| Back to menu | Esc | — | — |
+| Back to menu | M or Esc | — | MENU button |
 
 - You always control whoever on your team has the puck. When the other team steals it,
   control jumps to your skater who is closer to the puck.
