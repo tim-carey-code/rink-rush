@@ -1,9 +1,20 @@
 extends Control
-## Main menu: bot match, online rooms, join by code.
+## Main menu: bot match, online rooms, join by code, and the controls panel.
+## The theme and the controls panel are built here; the arena art is in
+## menu_backdrop.gd.
+
+const TITLE_FONT := preload("res://assets/fonts/RussoOne-Regular.ttf")
+const BODY_FONT := preload("res://assets/fonts/BarlowCondensed-SemiBold.ttf")
+const NAVY_DEEP := Color("0a1422")
+const ICE := Color("e6eff5")
+const GOLD := Color("ffd85c")
+const MUTED := Color("9fb3c8")
 
 @onready var status: Label = %Status
 
 func _ready() -> void:
+	theme = _make_theme()
+	_build_controls()
 	get_tree().set_meta("match_mode", "local")
 	_ensure_net()
 	var cfg := ConfigFile.new()
@@ -37,6 +48,8 @@ func _apply_platform() -> void:
 	%CreateRoom.visible = rooms
 	%JoinRoom.get_parent().visible = rooms
 	%ServerEdit.visible = rooms
+	%Tagline.text = "Two-on-two arcade hockey against the bots." if not rooms \
+		else "Two-on-two arcade hockey. Play the bots or a friend."
 
 func _ensure_net() -> void:
 	if not get_tree().root.has_node("Net"):
@@ -82,7 +95,7 @@ func _on_join_room() -> void:
 func _on_room(info: Dictionary) -> void:
 	if info.state == "waiting":
 		status.text = "ROOM CODE: %s  —  share it with your friend!" % info.code
-		status.label_settings.font_color = Color("ffd85c")
+		status.add_theme_color_override("font_color", GOLD)
 	else:
 		status.text = "Opponent found! Starting..."
 		get_tree().set_meta("match_mode", "online")
@@ -90,7 +103,7 @@ func _on_room(info: Dictionary) -> void:
 
 func _on_fail(msg: String) -> void:
 	status.text = "FAILED: %s" % msg
-	status.label_settings.font_color = Color("ff7c5c")
+	status.add_theme_color_override("font_color", Color("ff7c5c"))
 
 func _on_opponent(state: String) -> void:
 	match state:
@@ -106,3 +119,177 @@ func _on_event(e: Dictionary) -> void:
 		if get_tree().current_scene != null and get_tree().current_scene.name != "Match":
 			get_tree().set_meta("match_mode", "online")
 			get_tree().change_scene_to_file("res://scenes/match.tscn")
+
+# ---------------- look ----------------
+
+func _box(bg: Color, border := Color.TRANSPARENT, bw := 0, radius := 6) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = border
+	sb.set_border_width_all(bw)
+	sb.set_corner_radius_all(radius)
+	sb.content_margin_left = 18
+	sb.content_margin_right = 18
+	sb.content_margin_top = 6
+	sb.content_margin_bottom = 6
+	return sb
+
+func _make_theme() -> Theme:
+	var t := Theme.new()
+	t.default_font = BODY_FONT
+	t.default_font_size = 22
+	# Secondary buttons: outlined, light on the dark arena.
+	t.set_font("font", "Button", TITLE_FONT)
+	t.set_font_size("font_size", "Button", 20)
+	t.set_color("font_color", "Button", ICE)
+	t.set_color("font_hover_color", "Button", Color.WHITE)
+	t.set_color("font_focus_color", "Button", Color.WHITE)
+	t.set_color("font_pressed_color", "Button", NAVY_DEEP)
+	t.set_stylebox("normal", "Button", _box(Color(1, 1, 1, 0.04), Color(ICE, 0.45), 2))
+	t.set_stylebox("hover", "Button", _box(Color(1, 1, 1, 0.12), ICE, 2))
+	t.set_stylebox("pressed", "Button", _box(ICE, ICE, 2))
+	var focus := _box(Color.TRANSPARENT, GOLD, 3, 8)
+	focus.expand_margin_left = 4; focus.expand_margin_right = 4
+	focus.expand_margin_top = 4; focus.expand_margin_bottom = 4
+	t.set_stylebox("focus", "Button", focus)
+	# The main call to action: goal-light gold.
+	t.add_type("PrimaryButton")
+	t.set_type_variation("PrimaryButton", "Button")
+	t.set_font_size("font_size", "PrimaryButton", 34)
+	t.set_color("font_color", "PrimaryButton", NAVY_DEEP)
+	t.set_color("font_hover_color", "PrimaryButton", NAVY_DEEP)
+	t.set_color("font_focus_color", "PrimaryButton", NAVY_DEEP)
+	t.set_color("font_pressed_color", "PrimaryButton", NAVY_DEEP)
+	var gold_shadow := _box(GOLD)
+	gold_shadow.shadow_color = Color(GOLD, 0.25)
+	gold_shadow.shadow_size = 14
+	t.set_stylebox("normal", "PrimaryButton", gold_shadow)
+	t.set_stylebox("hover", "PrimaryButton", _box(GOLD.lightened(0.25)))
+	t.set_stylebox("pressed", "PrimaryButton", _box(GOLD.darkened(0.15)))
+	t.add_type("QuietButton")
+	t.set_type_variation("QuietButton", "Button")
+	t.set_font_size("font_size", "QuietButton", 16)
+	t.set_color("font_color", "QuietButton", MUTED)
+	t.set_stylebox("normal", "QuietButton", _box(Color.TRANSPARENT))
+	t.set_stylebox("hover", "QuietButton", _box(Color(1, 1, 1, 0.08)))
+	# Text fields
+	t.set_font("font", "LineEdit", TITLE_FONT)
+	t.set_font_size("font_size", "LineEdit", 20)
+	t.set_color("font_color", "LineEdit", Color.WHITE)
+	t.set_color("font_placeholder_color", "LineEdit", Color(MUTED, 0.8))
+	t.set_color("caret_color", "LineEdit", GOLD)
+	t.set_stylebox("normal", "LineEdit", _box(Color(0, 0, 0, 0.35), Color(ICE, 0.25), 2))
+	t.set_stylebox("focus", "LineEdit", _box(Color.TRANSPARENT, GOLD, 3))
+	t.add_type("SmallEdit")
+	t.set_type_variation("SmallEdit", "LineEdit")
+	t.set_font("font", "SmallEdit", BODY_FONT)
+	t.set_font_size("font_size", "SmallEdit", 18)
+	# Labels
+	t.set_color("font_color", "Label", ICE)
+	t.add_type("Tagline")
+	t.set_type_variation("Tagline", "Label")
+	t.set_font_size("font_size", "Tagline", 24)
+	t.set_color("font_color", "Tagline", MUTED)
+	t.add_type("PanelTitle")
+	t.set_type_variation("PanelTitle", "Label")
+	t.set_font("font", "PanelTitle", TITLE_FONT)
+	t.set_font_size("font_size", "PanelTitle", 20)
+	t.set_color("font_color", "PanelTitle", GOLD)
+	t.add_type("Note")
+	t.set_type_variation("Note", "Label")
+	t.set_font_size("font_size", "Note", 17)
+	t.set_color("font_color", "Note", MUTED)
+	t.add_type("Key")
+	t.set_type_variation("Key", "Label")
+	t.set_font("font", "Key", TITLE_FONT)
+	t.set_font_size("font_size", "Key", 15)
+	t.set_color("font_color", "Key", NAVY_DEEP)
+	return t
+
+# ---------------- controls panel ----------------
+
+## Shown on the boards under the ice, before anyone plays, so the in-game HUD
+## doesn't have to teach the buttons. Touch devices get the on-screen buttons.
+func _build_controls() -> void:
+	var box: VBoxContainer = %Controls
+	var title := Label.new()
+	title.theme_type_variation = "PanelTitle"
+	title.text = "How to play"
+
+	box.add_child(title)
+	var touch := CrazySDK.wants_touch_controls()
+	var rows: Array
+	if touch:
+		rows = [
+			[["Drag left"], "Skate"],
+			[["CHECK"], "Check the puck carrier"],
+			[["SHOOT"], "Shoot (hold to charge)"],
+			[["SWITCH"], "Switch skater"],
+			[["PASS"], "Pass"],
+			[["SHOOT"], "Win the faceoff"],
+		]
+	else:
+		# The grid fills left to right: left column is attack, right is defence.
+		rows = [
+			[["W", "A", "S", "D"], "Skate (or arrows)"],
+			[["Space"], "Check the puck carrier"],
+			[["Space"], "Shoot (hold to charge)"],
+			[["E"], "Switch skater"],
+			[["E"], "Pass"],
+			[["Space"], "Win the faceoff"],
+			[["Mouse"], "Aim shots and passes"],
+			[["M"], "Menu"],
+		]
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation", 26)
+	grid.add_theme_constant_override("v_separation", 2)
+	box.add_child(grid)
+	for r in rows:
+		grid.add_child(_control_row(r[0], r[1]))
+	var note := Label.new()
+	note.theme_type_variation = "Note"
+	var faceoff := "Faceoff: tap %s the moment the puck hits the ice. Too early and you lose it." % ("SHOOT" if touch else "Space")
+	note.text = faceoff + "\nOnly check the player with the puck. Hitting anyone else is a penalty."
+	if not touch:
+		note.text += "\nGamepad: stick skates, A shoots or checks, B passes or switches."
+	box.add_child(note)
+
+func _control_row(keys: Array, what: String) -> Control:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.custom_minimum_size = Vector2(290, 29)
+	var caps := HBoxContainer.new()
+	caps.add_theme_constant_override("separation", 3)
+	caps.custom_minimum_size = Vector2(104, 0)
+	caps.alignment = BoxContainer.ALIGNMENT_END
+	for k in keys:
+		caps.add_child(_keycap(k))
+	row.add_child(caps)
+	var l := Label.new()
+	l.text = what
+	l.add_theme_font_size_override("font_size", 21)
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(l)
+	return row
+
+func _keycap(txt: String) -> Control:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = ICE
+	sb.set_corner_radius_all(5)
+	sb.border_color = Color("8fa4b8")
+	sb.border_width_bottom = 3
+	sb.content_margin_left = 7
+	sb.content_margin_right = 7
+	sb.content_margin_top = 1
+	sb.content_margin_bottom = 1
+	p.add_theme_stylebox_override("panel", sb)
+	p.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var l := Label.new()
+	l.theme_type_variation = "Key"
+	l.text = txt
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.custom_minimum_size = Vector2(14, 0)
+	p.add_child(l)
+	return p

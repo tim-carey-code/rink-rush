@@ -28,7 +28,8 @@ func _process(_d: float) -> bool:
 			print("KEYMAP D->move_right: ", "PASS" if InputMap.event_is_action(ev, "move_right") else "FAIL")
 			stage = 1
 		1:
-			if sim.phase == Sim.Phase.PLAY:
+			# wait out the faceoff draw (centers are held, the loser is briefly beaten)
+			if sim.phase == Sim.Phase.PLAY and sim.draw_t <= 0.0 and sim.players[sim.active[0]].stun <= 0.0:
 				var hs: int = sim.active[0]
 				sim.players[hs].pos = Vector2(-600, 300)   # open lane, away from the faceoff scrum
 				start_pos = sim.players[hs].pos
