@@ -14,7 +14,7 @@ func _init() -> void:
 	if args.size() > 1: style = args[1]
 	var T := {"gf":0,"ga":0,"pen_me":0,"pen_mate":0,"pen_opp":0,"shots_me":0,"shots_team":0,"shots_opp":0,
 		"saves":0,"pokes":0,"hits_carrier":0,"hits_free":0,"passes":0,"turnovers":0,
-		"poss_team":0,"poss_opp":0,"play_ticks":0,"mate_idle":0,"human_has_puck":0,"wins":0,"losses":0,"ties":0,"switches":0}
+		"poss_team":0,"poss_opp":0,"play_ticks":0,"mate_idle":0,"human_has_puck":0,"wins":0,"me_stripped":0,"me_poked":0,"losses":0,"ties":0,"switches":0}
 	var reasons := {}
 	for m in n:
 		var sim := Sim.new()
@@ -45,6 +45,7 @@ func _init() -> void:
 						var gk := "goal_%s" % kind
 						if kind != "shot" and OS.get_environment("GTRACE") != "": print("GOAL other: team=%d ls=%d lt=%d puck=%s vel=%s ft=%.2f g=%s" % [e.team, sim.puck.last_shooter, sim.puck.last_team, sim.puck.pos.round(), sim.puck.vel.round(), sim.puck.flight_t, sim.goalie_of(1-e.team).pos.round()])
 						reasons[gk] = reasons.get(gk, 0) + 1
+						if OS.get_environment("SHOTTRACE") != "": print("GOAL team %d %s | puck=%s ft=%.2f g_now=%s" % [e.team, _last_shot, sim.puck.pos.round(), sim.puck.flight_t, sim.goalie_of(1 - e.team).pos.round()])
 						var g := sim.goalie_of(1 - e.team)
 						var gk2 := "goalie_dist_%d" % int(g.pos.distance_to(sim.own_net(g.team)) / 25.0)
 						reasons[gk2] = reasons.get(gk2, 0) + 1
@@ -53,12 +54,17 @@ func _init() -> void:
 						if e.team == 0: T.gf += 1
 						else: T.ga += 1
 					"shot":
+						if OS.get_environment("SHOTTRACE") == "opp" and sim.players[e.slot].team == 1: print("OPPSHOT from %s ch=%.2f g=%s" % [sim.players[e.slot].pos.round(), e.power, sim.goalie_of(0).pos.round()])
+						_last_shot = "from %s ch=%.2f g=%s" % [sim.players[e.slot].pos.round(), e.power, sim.goalie_of(1 - sim.players[e.slot].team).pos.round()]
 						if e.slot == hs: T.shots_me += 1
 						if sim.players[e.slot].team == 0: T.shots_team += 1
 						else: T.shots_opp += 1
 					"save": T.saves += 1
-					"poke": T.pokes += 1
+					"poke":
+						T.pokes += 1
+						if sim.players[e.slot].team == 1: T.me_poked += 1
 					"hit":
+						if e.carrier and e.victim == hs and not e.get("kept", false): T.me_stripped += 1
 						if e.carrier: T.hits_carrier += 1
 						else: T.hits_free += 1
 					"pass": T.passes += 1
@@ -81,9 +87,11 @@ func _init() -> void:
 		float(T.shots_team)/n, float(T.shots_opp)/n, 100.0 * (1.0 - float(T.gf + T.ga) / maxf(1, T.shots_team + T.shots_opp))])
 	print("possession team %.0f%% opp %.0f%% | teammate idle %.0f%% | human carries %.0f%% of play" % [
 		100.0*T.poss_team/maxf(1,T.play_ticks), 100.0*T.poss_opp/maxf(1,T.play_ticks), 100.0*T.mate_idle/maxf(1,T.play_ticks), 100.0*T.human_has_puck/maxf(1,T.play_ticks)])
+	print("human lost the puck to: body checks %.1f/match, stick pokes %.1f/match" % [float(T.me_stripped)/n, float(T.me_poked)/n])
 	print("penalty reasons: ", reasons)
 	quit()
 
+var _last_shot := ""
 var _sp := false
 var _sp_t := 0
 var _e := false

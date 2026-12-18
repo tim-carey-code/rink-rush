@@ -170,35 +170,37 @@ func test_interference() -> void:
 
 func test_check_carrier() -> void:
 	print("- check on carrier = legal poke")
-	var sim := Sim.new()
-	sim.phase = Sim.Phase.PLAY
-	var a := sim.players[0]      # carrier
-	var b := sim.players[2]      # opponent
-	a.pos = Vector2(0, 0)
-	a.vel = Vector2(0, 0)
-	sim.puck.carrier = 0
-	b.pos = Vector2(150, 0)
-	b.facing = Vector2.LEFT
-	b.vel = Vector2(-300, 0)
-	b.check_cd = 0.0
-	var inp := _mk_inputs(sim.players.size())
-	var poke := false
+	# Strips are a dice roll now (a carrier can ride out a hit), so try it a few times.
+	var loose := 0
 	var pen := false
-	var ai := SimAI.new(sim)
-	ai.set_human(0)
-	ai.set_human(2)
-	for i in 90:
-		var inputs := ai.gather_inputs(Sim.TICK)
-		inputs[2].ck = true
-		sim.step(Sim.TICK, inputs)
-		for e in sim.events:
-			if e.kind == "poke":
-				poke = true
-			if e.kind == "penalty":
-				pen = true
-		if poke:
-			break
-	check(poke, "check knocks puck loose")
+	for trial in 20:
+		var sim := Sim.new()
+		sim.rng.seed = 77 + trial
+		sim.phase = Sim.Phase.PLAY
+		var a := sim.players[0]      # carrier
+		var b := sim.players[2]      # opponent
+		a.pos = Vector2(0, 0)
+		a.vel = Vector2(0, 0)
+		sim.puck.carrier = 0
+		a.poss_t = 2.0               # has had the puck a while
+		b.pos = Vector2(150, 0)
+		b.facing = Vector2.LEFT
+		b.vel = Vector2(-300, 0)
+		b.check_cd = 0.0
+		var ai := SimAI.new(sim)
+		ai.set_human(0)
+		ai.set_human(2)
+		for i in 90:
+			var inputs := ai.gather_inputs(Sim.TICK)
+			inputs[2].ck = true
+			sim.step(Sim.TICK, inputs)
+			for e in sim.events:
+				if e.kind == "penalty":
+					pen = true
+			if sim.puck.carrier != 0:
+				loose += 1
+				break
+	check(loose >= 12 and loose < 20, "check knocks the puck loose most of the time, not always (%d/20)" % loose)
 	check(not pen, "no penalty for checking the carrier")
 
 func test_match_flow() -> void:
