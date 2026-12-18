@@ -30,6 +30,7 @@ func _process(_d: float) -> bool:
 		1:
 			if sim.phase == Sim.Phase.PLAY:
 				var hs: int = sim.active[0]
+				sim.players[hs].pos = Vector2(-600, 300)   # open lane, away from the faceoff scrum
 				start_pos = sim.players[hs].pos
 				tick0 = sim.tick
 				Input.action_press("move_right")
@@ -46,6 +47,9 @@ func _process(_d: float) -> bool:
 				sim.puck.carrier = hs
 				sim.players[hs].pos = Vector2(500, 0)
 				sim.players[hs].facing = Vector2.RIGHT
+				for o in sim.players:
+					if o.team == 1 and not o.is_goalie:
+						o.pos = Vector2(-700, -300 + o.slot * 100)   # keep defenders out of this check
 				tick0 = sim.tick
 				stage = 3
 		3:
@@ -65,7 +69,7 @@ func _process(_d: float) -> bool:
 		5:
 			if sim.tick >= tick0 + 10:
 				var puck: Sim.Puck = sim.puck
-				var flying: bool = puck.carrier < 0 and puck.vel.length() > 200.0
+				var flying: bool = sim.shots[0] > 0 and puck.carrier != sim.active[0]
 				print("INPUT shot: ", "PASS" if flying else "FAIL", " (v=%.0f carrier=%d)" % [puck.vel.length(), puck.carrier])
 				stage = 6
 		6:

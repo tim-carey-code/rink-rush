@@ -116,5 +116,5 @@ anchor_bottom = 1.0
 offset_top = -36.0
 theme_override_font_sizes/font_size = 14
 theme_override_colors/font_color = Color(1, 1, 1, 0.5)
-text = "WASD/stick move · click/A hold = shoot · E/B pass · F/X check · Q/Y switch · Esc menu"
+text = "WASD / arrows / stick: skate   ·   SPACE / click / A: shoot (hold to charge) or body-check   ·   E / right-click / B: pass or switch skater   ·   Esc: menu"
 horizontal_alignment = 1

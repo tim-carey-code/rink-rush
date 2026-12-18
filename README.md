@@ -25,28 +25,39 @@ Serve it over HTTP(S) — the engine can't load from `file://`.
 
 ## Controls
 
+Two context buttons do almost everything. The bottom of the screen always says what
+they do right now.
+
 | Action | Keyboard | Gamepad | Mouse / touch |
 | --- | --- | --- | --- |
-| Move | WASD / arrows | Left stick | Touch: drag on left half |
-| Shoot (hold = charge) | Space | A / Cross | Hold left click |
-| Aim | movement dir (default) | Right stick | Move mouse |
-| Pass (switches you to the receiver) | E | B / Circle | — |
-| Body check | F or Shift | X / Square | Touch button |
-| Switch skater (defense) | Q | Y / Triangle | Touch button |
+| Skate | WASD / arrows | Left stick | Touch: drag on left half |
+| **Shoot** (with the puck: hold to charge, release to fire) | Space or J | A / Cross, RT | Left click / SHOOT |
+| **Body check** (without the puck) | Space or J (also F, L, Shift) | A (also X / Square) | Left click / CHECK |
+| **Pass** (with the puck; hands you the receiver) | E or K | B / Circle | Right click / PASS |
+| **Switch skater** (without the puck) | E or K (also Q, Tab) | B (also Y, LB) | Right click / SWITCH |
+| **Call for a pass** (your teammate has the puck) | Space or E | A or B | — |
+| Aim | the way you skate, or the mouse if you just moved it | Right stick | Mouse |
 | Rematch after a game | E | B | — |
 | Back to menu | Esc | — | — |
 
-Each team has two skaters + a goalie. You control one skater; your teammate is AI.
-Passing hands control to the receiver; on defense, switch to whichever skater you want.
+- You always control whoever on your team has the puck. When the other team steals it,
+  control jumps to your skater who is closer to the puck.
+- Every button fires once per press. Holding Space while a pass arrives near the net
+  sets up a one-timer: release to shoot.
+- Shots aimed roughly at the net are pulled toward the side the goalie is leaving open.
+  Quick shots from in close beat the goalie more often than long, soft ones.
 
 ## Match rules (arcade)
 
 - 3 periods × 60 s, clock stops during stoppages.
 - Goals reset to a center faceoff with a short "READY..." count.
-- **Interference:** a check burst that hits an opponent who is *away from the puck*
-  is a penalty — whistle, banner, offender in the box for 12 s, their team plays a
-  skater down (power play). Checking a puck carrier is legal and pokes the puck loose.
-  Borderline collisions away from the puck are just body hits, never penalties.
+- **Body checks:** hitting the puck carrier is always legal and knocks the puck loose.
+  Skating hard into the carrier's stick side can also poke it away.
+- **Interference** is the only penalty: body-checking an opponent who is *nowhere near
+  the puck* (more than ~1/3 of a zone away, hasn't had it in the last second, and isn't
+  receiving a pass). The screen says who was called and why. The offender sits 10 s and
+  their team plays a skater down. A power-play goal ends the penalty.
+- Running into a goalie, or into your own teammate, is never a penalty.
 - Tied after three periods → sudden-death overtime (golden goal, 2 min cap → tie).
 
 ## Online 1v1 (authoritative server)
@@ -114,7 +125,9 @@ startup — no asset downloads.
 ## Tests
 
 ```bash
-godot --headless --path . -s scripts/test/sim_test.gd      # 20 rule/physics/AI tests
+godot --headless --path . -s scripts/test/sim_test.gd      # rule/physics/AI tests
+godot --headless --path . -s scripts/test/playtest_probe.gd -- 10 newbie   # scripted-player match stats (newbie|careful|idle|ai)
+godot --headless --path . -s scripts/test/shot_lab.gd      # goal % by shot spot and power vs the AI goalie
 godot --headless --path . -s scripts/test/input_test.gd    # keyboard → action → sim
 godot --headless --path . -s scripts/test/net_probe.gd     # against a running server
 ```
@@ -127,5 +140,6 @@ The net probe needs the server on port 8799 and two instances (`-- --role=creato
 - Online play sends inputs and renders server snapshots (~100 ms interpolation
   buffer) with no client-side prediction; playable, but locals feel tighter than
   the internet.
-- Bot balance is rough: AI-only matches end roughly 6–3 per game.
+- Balance (from `playtest_probe`, 3-minute games): bot vs bot ~6-5, a careful scripted
+  player ~4-3 win, a button-masher ~3-7 loss. Save rate ~80%.
 - No CrazyGames SDK wired in (see above).
