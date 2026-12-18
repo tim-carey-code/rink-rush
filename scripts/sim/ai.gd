@@ -5,6 +5,12 @@ extends RefCounted
 ## goalie -> hold the crease angle, freeze and clear.
 
 const REACTION := 0.3              # bots wait this long after a puck drop (human reaction time)
+# Defensive checking: tuned so a human carrier gets a fair window to make a play.
+const CHECK_RANGE := 115.0         # bots only throw a hit from this close
+const CARRIER_GRACE := 0.5         # no bot hit on someone who just got the puck
+const CHECK_PAUSE_MIN := 0.4       # bots wait this long between check decisions...
+const CHECK_PAUSE_MAX := 0.9
+const CHECK_COMMIT := 0.9          # ...and only commit to some of them (else stick/skate)
 
 var sim: Sim
 var human_slots: Array[int] = []   # slots receiving real input this match
@@ -91,9 +97,12 @@ func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
 		_carry_t[p.slot] = hold
 		var lane_open := _lane_clear(p.pos, opp_net, p.team)
 		var good_spot := dist_net < 560.0 and absf(p.pos.x) < Sim.GOAL_LINE_X - 40.0
-		if p.shooting or (good_spot and (lane_open or pressured or hold > 2.5)):
+		# Long shots rarely beat a goalie who is square to the puck, so with an open
+		# lane bots skate in to the slot first; under pressure they still let it go.
+		var in_slot := dist_net < 330.0
+		if p.shooting or (good_spot and ((lane_open and (in_slot or hold > 1.5)) or (pressured and in_slot) or hold > 2.5)):
 			# Wind up and fire. Charge less when someone is closing in.
-			var want := 0.35 if pressured else 0.7
+			var want := 0.5 if pressured else 0.8
 			if p.charge < want:
 				inp.sh = true
 			var aim := (opp_net - p.pos).normalized()
@@ -122,7 +131,7 @@ func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
 			target.y = clampf(target.y, -Sim.HALF_Y + 120.0, Sim.HALF_Y - 120.0)
 			_merge(inp, _steer(target, p, false))
 		else:
-			_defend(p, carrier, inp)
+			_defend(p, carrier, inp, dt)
 	else:
 		# Loose puck: closest player on each team chases.
 		var chasers := _closest_to_puck()
@@ -132,15 +141,21 @@ func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
 			var mid := (sim.puck.pos + own_net) * 0.5
 			_merge(inp, _steer(mid, p, false))
 
-func _defend(p: Sim.Player, carrier: Sim.Player, inp: Dictionary) -> void:
+func _defend(p: Sim.Player, carrier: Sim.Player, inp: Dictionary, dt: float) -> void:
 	var chasers := _closest_to_puck()
 	if p.slot in chasers:
 		# Chase the carrier; body-check only when they hold the puck.
 		var lead := carrier.pos + carrier.facing * 55.0
 		_merge(inp, _steer(lead, p, false))
 		var d := p.pos.distance_to(carrier.pos)
-		if d < 130.0 and sim.puck.carrier == carrier.slot and p.check_cd <= 0.0 and _path_clear(p, carrier):
-			inp.ck = not p.prev_ck   # tap, so the sim sees a fresh press
+		p.ai_check_wait = maxf(0.0, p.ai_check_wait - dt)
+		# Give a fresh carrier a moment to look up, and don't throw a hit every
+		# time the cooldown ends: a defender picks their moment.
+		if d < CHECK_RANGE and sim.puck.carrier == carrier.slot and p.check_cd <= 0.0 \
+				and p.ai_check_wait <= 0.0 and carrier.poss_t > CARRIER_GRACE and _path_clear(p, carrier):
+			p.ai_check_wait = sim.rng.randf_range(CHECK_PAUSE_MIN, CHECK_PAUSE_MAX)
+			if sim.rng.randf() < CHECK_COMMIT:
+				inp.ck = not p.prev_ck   # tap, so the sim sees a fresh press
 	else:
 		# Cover the passing lane between puck and own net.
 		var own_net := sim.own_net(p.team)
@@ -197,29 +212,64 @@ func _goalie(g: Sim.Player, inp: Dictionary, dt: float) -> void:
 		if g.ai_hold_shoot <= 0.0:
 			sim.goalie_clear(g)
 		return
-	var net_center := sim.own_net(g.team)
-	var to_puck := (sim.puck.pos - net_center)
-	var dir := to_puck.normalized()
-	if dir.length() < 0.05 or is_nan(dir.x):
-		dir = Vector2.RIGHT if g.team == 0 else Vector2.LEFT
-	# Stand slightly out on the crease arc along the puck line.
-	var depth := clampf(to_puck.length() * 0.14, 40.0, 78.0)
-	var target := net_center + dir * depth
-	# A shot is coming: slide to where it will cross the goalie's line.
-	var pv := sim.puck.vel
-	var toward_net := pv.dot(net_center - sim.puck.pos) > 0.0
-	if sim.puck.carrier < 0 and pv.length() > 400.0 and toward_net and absf(pv.x) > 1.0 and sim.puck.flight_t > 0.15:
-		var t := (g.pos.x - sim.puck.pos.x) / pv.x
-		if t > 0.0 and t < 0.6:
-			var cross_y := sim.puck.pos.y + pv.y * t
+	var target := goalie_spot(g)
+	var move := target - g.pos
+	if move.length() > 2.0:
+		# Full push when far from the spot, ease in as the goalie arrives (no wobble).
+		var v := move.normalized() * clampf(move.length() / 18.0, 0.15, 1.0)
+		inp.mx = v.x; inp.my = v.y
+
+## Where the goalie wants to stand this tick. Public so tests can check positioning.
+## - On the line from the puck to the middle of the net, so the shooter sees as little
+##   net as possible (cutting the angle).
+## - Further out (top of the crease) when the shooter is in the slot, deeper when
+##   they're far away or at a sharp angle, hugging the post when the puck is behind
+##   the goal line.
+## - Free pucks (passes, rebounds) are read ahead so the goalie is already moving
+##   across when the pass arrives.
+## - Once a shot is on the way, slide to where it will cross the goalie's line.
+func goalie_spot(g: Sim.Player) -> Vector2:
+	var net := sim.own_net(g.team)
+	var out := 1.0 if g.team == 0 else -1.0
+	var puck := sim.puck
+	var pv := puck.vel
+	var shot_on := puck.carrier < 0 and pv.length() > 400.0 and puck.flight_t < 1.0 \
+		and pv.dot(net - puck.pos) > 0.0 and absf(pv.x) > 1.0
+	var look := puck.pos
+	if puck.carrier < 0 and not shot_on:
+		look += pv * 0.22
+	var rel := look - net
+	var ahead := rel.x * out                 # how far in front of the goal line
+	var target: Vector2
+	if ahead < 24.0:
+		# Behind the net or on the goal line: seal the near post.
+		var side := signf(rel.y) if absf(rel.y) > 1.0 else 1.0
+		target = net + Vector2(out * 16.0, side * (Sim.GOAL_MOUTH_HALF - 20.0))
+	else:
+		# Split the angle between the two posts as the shooter sees them: where that
+		# line meets the goal line is the spot to cover. Straight out front it is the
+		# middle of the net; from a sharp angle it slides toward the near post.
+		var post_a := Vector2(net.x, -Sim.GOAL_MOUTH_HALF)
+		var post_b := Vector2(net.x, Sim.GOAL_MOUTH_HALF)
+		var bis := ((post_a - look).normalized() + (post_b - look).normalized()).normalized()
+		var anchor := net
+		if absf(bis.x) > 0.01:
+			anchor = look + bis * ((net.x - look.x) / bis.x)
+		var rel_a := look - anchor
+		var dist := rel_a.length()
+		var dir := rel_a / dist
+		# 0 at the goal line, 1 straight out front.
+		var square := clampf(ahead / rel.length(), 0.0, 1.0)
+		var depth := minf(clampf(dist * 0.2, 60.0, 96.0) * lerpf(0.55, 1.0, square), dist * 0.6)
+		target = anchor + dir * depth
+	target.y = clampf(target.y, -(Sim.GOAL_MOUTH_HALF + 14.0), Sim.GOAL_MOUTH_HALF + 14.0)
+	if shot_on and puck.flight_t > 0.05:
+		var t := (g.pos.x - puck.pos.x) / pv.x
+		if t > 0.0 and t < 0.7:
+			var cross_y := puck.pos.y + pv.y * t
 			if absf(cross_y) < Sim.GOAL_MOUTH_HALF + 30.0:
 				target = Vector2(g.pos.x, cross_y)
-	# Track puck Y to cut angles; clamp so the goalie hugs the mouth.
-	target.y = clampf(target.y, -Sim.GOAL_MOUTH_HALF * 1.35, Sim.GOAL_MOUTH_HALF * 1.35)
-	var move := target - g.pos
-	if move.length() > 3.0:
-		var v := move.normalized() * clampf(move.length() / 25.0, 0.2, 1.0)
-		inp.mx = v.x; inp.my = v.y
+	return target
 
 func _merge(inp: Dictionary, src: Dictionary) -> void:
 	for k in src:
