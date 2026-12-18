@@ -11,6 +11,9 @@ func _ready() -> void:
 	var url: String = cfg.get_value("net", "server", "ws://127.0.0.1:8787")
 	%ServerEdit.text = url
 	%PlayBots.grab_focus()
+	CrazySDK.set_gameplay(false)
+	_apply_platform()
+	CrazySDK.ready_changed.connect(func(_ok): _apply_platform())
 	_setup_net.call_deferred()
 
 func _setup_net() -> void:
@@ -24,6 +27,16 @@ func _setup_net() -> void:
 	net.connection_failed.connect(_on_fail)
 	net.opponent_state.connect(_on_opponent)
 	net.event_received.connect(_on_event)
+
+## Portal rules: no Quit button in a browser, and no custom online rooms on
+## CrazyGames (multiplayer there must go through the SDK's rooms/invites, and
+## the ws:// server field can't work from an https page).
+func _apply_platform() -> void:
+	%Quit.visible = not OS.has_feature("web")
+	var rooms := not CrazySDK.on_crazygames()
+	%CreateRoom.visible = rooms
+	%JoinRoom.get_parent().visible = rooms
+	%ServerEdit.visible = rooms
 
 func _ensure_net() -> void:
 	if not get_tree().root.has_node("Net"):
