@@ -14,6 +14,18 @@ const VIEW_W := 1280.0
 const VIEW_H := 720.0
 const SNAP_DELAY := 0.09    # interpolation buffer (seconds)
 
+# Player sprite sheets (tools/make_player_sprites.py). Each frame is 192 px =
+# 96 world units, faces +x, and is centred on the player.
+const SHEETS := [preload("res://assets/sprites/team0.png"), preload("res://assets/sprites/team1.png")]
+const FRAME_PX := 192.0
+const SPRITE_SCALE := 0.65         # sheet pixels -> world units (sprite a bit bigger than the hitbox, like the old circles)
+enum F { GLIDE, STRIDE_A, STRIDE_B, STRIDE_C, STRIDE_D, WINDUP, FOLLOW, CHECK, DOWN }
+enum G { STANCE, BUTTERFLY, GLOVE }
+const STRIDE := [F.STRIDE_A, F.STRIDE_B, F.STRIDE_C, F.STRIDE_D]
+const STRIDE_LEN := 26.0           # world units skated per stride frame
+# per-slot animation state: {angle, prev, speed, stride, shot, check, down, save}
+var _anim := {}
+
 var mode: int = Mode.LOCAL
 var sim: Sim
 var ai: SimAI
@@ -60,6 +72,7 @@ func setup_online(net_client: Node, team: int) -> void:
 	net.opponent_state.connect(_on_opponent_state)
 
 func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	scale = Vector2(0.67, 0.67)
 	position = Vector2(VIEW_W / 2.0, VIEW_H / 2.0 + 10.0)
 	_build_hud()
@@ -83,6 +96,9 @@ func _process(delta: float) -> void:
 	_shake = maxf(0.0, _shake - delta * 3.0)
 	if _banner_t > 0.0:
 		_banner_t -= delta
+	for a in _anim.values():
+		for k in ["shot", "check", "down", "save"]:
+			a[k] = maxf(0.0, a[k] - delta)
 	queue_redraw()
 	_update_hud()
 
@@ -147,7 +163,34 @@ func _on_opponent_state(state: String) -> void:
 		"rematch_request":
 			_set_banner("OPPONENT WANTS A REMATCH — press E to accept", Color("ffd85c"), 3.0)
 
+func _anim_of(slot: int) -> Dictionary:
+	if not _anim.has(slot):
+		_anim[slot] = {"angle": 0.0 if sim.players[slot].team == 0 else PI, "prev": sim.players[slot].pos,
+			"speed": 0.0, "stride": 0.0, "shot": 0.0, "check": 0.0, "down": 0.0, "save": 0.0}
+	return _anim[slot]
+
+## Drives the sprite poses from sim events (works the same online and offline).
+func _anim_event(e: Dictionary) -> void:
+	var slot: int = e.get("slot", -1)
+	if slot < 0 or slot >= sim.players.size():
+		return
+	match e.kind:
+		"shot":
+			_anim_of(slot).shot = 0.28
+		"pass", "clear":
+			_anim_of(slot).shot = 0.18
+		"check":
+			_anim_of(slot).check = 0.3
+		"hit":
+			_anim_of(slot).check = 0.3
+			var v: int = e.get("victim", -1)
+			if v >= 0:
+				_anim_of(v).down = Sim.CARRIER_HIT_STUN if e.carrier else Sim.CHECK_STUN
+		"save":
+			_anim_of(slot).save = 0.5
+
 func _handle_event(e: Dictionary) -> void:
+	_anim_event(e)
 	match e.kind:
 		"goal":
 			Sfx.play("horn", -2.0)
@@ -384,24 +427,58 @@ func _round_rect_points(hw: float, hh: float, r: float) -> PackedVector2Array:
 	return pts
 
 func _draw_player(pos: Vector2, p: Sim.Player, controlled: bool, charge: float) -> void:
-	var col: Color = TEAM_COLORS[p.team]
-	var dark: Color = TEAM_DARK[p.team]
 	var r := Sim.GOALIE_R if p.is_goalie else Sim.SKATER_R
-	if p.stun > 0.0:
-		col = Color(col, 0.5)
-	if p.check_t > 0.0:
-		# motion streak
-		draw_line(pos - p.facing * 34.0, pos - p.facing * 12.0, Color(1, 1, 1, 0.5), 8.0)
-	draw_circle(pos, r + 3.0, dark)
-	draw_circle(pos, r, col)
-	# stick
-	var stick_end := pos + p.facing * (r + 22.0)
-	draw_line(pos + p.facing * r * 0.7, stick_end, Color("5a3a1e"), 5.0)
+	var a := _anim_of(p.slot)
+	# movement since last frame drives the stride cycle (and facing when online)
+	var moved: Vector2 = pos - a.prev
+	a.prev = pos
+	var dt := maxf(get_process_delta_time(), 0.001)
+	if moved.length() > 60.0:
+		moved = Vector2.ZERO     # teleport (faceoff reset): don't animate it
+	a.speed = lerpf(a.speed, moved.length() / dt, 0.25)
+	a.stride = fmod(a.stride + moved.length() / STRIDE_LEN, 4.0)
+	var want: float = a.angle
+	if mode == Mode.LOCAL:
+		want = p.facing.angle()
+	elif moved.length() > 0.5 and not p.is_goalie:
+		want = moved.angle()
+	elif p.is_goalie or a.speed < 30.0:
+		var to_puck: Vector2 = sim.puck.pos - pos
+		if to_puck.length() > 1.0:
+			want = to_puck.angle()
+	a.angle = lerp_angle(a.angle, want, 0.35 if mode == Mode.LOCAL else 0.2)
+	# pick the pose
+	var frame: int = F.GLIDE
+	var row := 0
 	if p.is_goalie:
-		draw_circle(pos, r * 0.45, dark)
-	else:
-		var f := ThemeDB.fallback_font
-		draw_string(f, pos + Vector2(-9, 7), str(p.slot % 2 + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
+		row = 1
+		frame = G.STANCE
+		if a.save > 0.0:
+			frame = G.BUTTERFLY
+		elif sim.puck.carrier == p.slot:
+			frame = G.GLOVE
+	elif a.down > 0.0 or (mode == Mode.LOCAL and p.stun > 0.0):
+		frame = F.DOWN
+	elif a.check > 0.0 or p.check_t > 0.0:
+		frame = F.CHECK
+	elif a.shot > 0.0:
+		frame = F.FOLLOW
+	elif charge > 0.0 or p.charge > 0.0 or p.ai_hold_shoot > 0.0:
+		frame = F.WINDUP
+	elif a.speed > 45.0:
+		frame = STRIDE[int(a.stride) % 4]
+	if p.check_t > 0.0 or a.check > 0.0:
+		# motion streak
+		var back := Vector2.from_angle(a.angle)
+		draw_line(pos - back * 40.0, pos - back * 16.0, Color(1, 1, 1, 0.5), 8.0)
+	# soft shadow on the ice
+	draw_set_transform(pos + Vector2(3, 5), 0.0, Vector2(1.0, 0.8))
+	draw_circle(Vector2.ZERO, r + 2.0, Color(0.05, 0.1, 0.18, 0.18))
+	draw_set_transform(pos, a.angle, Vector2(SPRITE_SCALE, SPRITE_SCALE))
+	var src := Rect2(frame * FRAME_PX, row * FRAME_PX, FRAME_PX, FRAME_PX)
+	var tint := Color(1, 1, 1, 0.6) if (mode == Mode.LOCAL and p.stun > 0.0 and frame != F.DOWN) else Color.WHITE
+	draw_texture_rect_region(SHEETS[p.team], Rect2(-FRAME_PX / 2.0, -FRAME_PX / 2.0, FRAME_PX, FRAME_PX), src, tint)
+	draw_set_transform(Vector2.ZERO)
 	if sim.puck.carrier == p.slot and p.team != my_team and not p.is_goalie:
 		draw_arc(pos, r + 10.0, 0, TAU, 40, Color("ffd85c"), 3.0)
 	if controlled:
