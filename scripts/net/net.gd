@@ -207,10 +207,11 @@ func _server_tick() -> void:
 			continue
 		var sim: Sim = room.sim
 		var ai := SimAI.new(sim)
+		var hs := []
 		for id in room.teams:
 			var team: int = room.teams[id]
-			var hslot: int = sim.active[team]
-			ai.set_human(hslot)
+			hs.append(sim.active[team])
+		ai.set_humans(hs)
 		var inputs := ai.gather_inputs(Sim.TICK)
 		for id in room.intents:
 			var team: int = room.teams[id]

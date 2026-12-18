@@ -19,6 +19,10 @@ func _init() -> void:
 	test_interference()
 	test_check_carrier()
 	test_match_flow()
+	test_no_goalie_penalty()
+	test_teammate_contact()
+	test_ai_after_switch()
+	test_press_edges()
 	print("== Done. failures=", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -59,13 +63,13 @@ func test_skating() -> void:
 	var sim := Sim.new()
 	sim.phase = Sim.Phase.PLAY
 	var p := sim.players[0]
-	p.pos = Vector2(-400, 0)
+	p.pos = Vector2(-600, 300)   # open lane, clear of the faceoff lineup
 	var inp := _mk_inputs(sim.players.size())
 	inp[0].mx = 1.0
 	for i in 60:
 		sim.step(Sim.TICK, inp)
 	check(p.vel.length() > 380.0, "skater reaches high speed (v=%.0f)" % p.vel.length())
-	check(p.pos.x > -320.0, "skater travels right")
+	check(p.pos.x > -520.0, "skater travels right")
 	inp[0].mx = 0.0
 	for i in 30:
 		sim.step(Sim.TICK, inp)
@@ -223,6 +227,7 @@ func test_match_flow() -> void:
 	sim2.period = 4
 	sim2.phase = Sim.Phase.PLAY
 	sim2.players[0].pos = Vector2(600, 0)
+	sim2.players[5].pos = Vector2(780, -300)   # pull the goalie: this tests the OT rule, not saves
 	sim2.puck.carrier = 0
 	var inp := _mk_inputs(sim2.players.size())
 	inp[0].ax = 1.0
@@ -240,3 +245,70 @@ func test_match_flow() -> void:
 			over = true
 			break
 	check(over and sim2.winner == 0, "golden goal ends OT")
+
+func test_no_goalie_penalty() -> void:
+	print("- crashing the net at full speed is not a penalty")
+	var sim := Sim.new()
+	sim.phase = Sim.Phase.PLAY
+	var p := sim.players[0]
+	p.pos = Vector2(600, 0)
+	var inp := _mk_inputs(sim.players.size())
+	inp[0].mx = 1.0
+	var pen := false
+	for i in 90:
+		inp[0].ck = (i == 20)   # and throw a check at the goalie on the way
+		sim.step(Sim.TICK, inp)
+		for e in sim.events:
+			if e.kind == "penalty":
+				pen = true
+	check(not pen, "no goaltender-interference penalty")
+
+func test_teammate_contact() -> void:
+	print("- checking into your own teammate does nothing")
+	var sim := Sim.new()
+	sim.phase = Sim.Phase.PLAY
+	sim.players[0].pos = Vector2(-300, 250)
+	sim.players[1].pos = Vector2(-240, 250)
+	sim.puck.pos = Vector2(400, -300)
+	var inp := _mk_inputs(sim.players.size())
+	inp[0].mx = 1.0
+	inp[0].ck = true
+	var bad := false
+	for i in 30:
+		sim.step(Sim.TICK, inp)
+		for e in sim.events:
+			if e.kind == "penalty" or e.kind == "hit":
+				bad = true
+	check(not bad, "no hit, no penalty between teammates")
+
+func test_ai_after_switch() -> void:
+	print("- AI keeps driving your teammate after control switches")
+	var sim := Sim.new()
+	var ai := SimAI.new(sim)
+	var idle := 0
+	for i in 30 * 40:
+		var hs: int = sim.active[0]
+		ai.set_humans([hs])
+		var inputs := ai.gather_inputs(Sim.TICK)
+		inputs[hs] = {"mx": 0.0, "my": 0.0, "ax": 0.0, "ay": 0.0, "sh": false, "ps": i % 45 == 0, "ck": false, "sw": false}
+		sim.step(Sim.TICK, inputs)
+		var mate := sim.teammate_of(sim.players[sim.active[0]])
+		if sim.phase == Sim.Phase.PLAY and not mate.in_box and mate.vel.length() < 5.0:
+			idle += 1
+	check(idle < 300, "teammate isn't frozen (idle ticks=%d)" % idle)
+
+func test_press_edges() -> void:
+	print("- holding a button fires once")
+	var sim := Sim.new()
+	sim.phase = Sim.Phase.PLAY
+	var p := sim.players[0]
+	p.pos = Vector2(-500, 300)
+	var inp := _mk_inputs(sim.players.size())
+	inp[0].ck = true
+	var checks := 0
+	for i in 120:
+		sim.step(Sim.TICK, inp)
+		for e in sim.events:
+			if e.kind == "check":
+				checks += 1
+	check(checks == 1, "one check per press (got %d)" % checks)

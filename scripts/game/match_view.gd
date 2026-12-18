@@ -36,6 +36,9 @@ var _banner_t := 0.0
 var _banner_col := Color.WHITE
 var _last_shoot_held := false
 var _over := false
+var _human_slot := 0
+var _sub := ""                    # smaller explanation line under the banner
+var _sub_t := 0.0
 
 @onready var hud_layer: CanvasLayer = $HUD
 
@@ -70,6 +73,9 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	_local_time += delta
+	player_input.now = _local_time
+	if _sub_t > 0.0:
+		_sub_t -= delta
 	_flash = maxf(0.0, _flash - delta * 2.0)
 	_shake = maxf(0.0, _shake - delta * 3.0)
 	if _banner_t > 0.0:
@@ -85,10 +91,11 @@ func _physics_process(_dt: float) -> void:
 		var steps := 0
 		while _acc >= Sim.TICK and steps < 4:
 			_acc -= Sim.TICK
-			var inputs := ai.gather_inputs(Sim.TICK)
 			var hslot: int = sim.active[my_team]
-			ai.set_human(hslot)
-			inputs[hslot] = player_input.gather()
+			ai.set_humans([hslot])
+			var inputs := ai.gather_inputs(Sim.TICK)
+			_human_slot = hslot
+			inputs[hslot] = player_input.gather(sim.players[hslot].pos)
 			sim.step(Sim.TICK, inputs)
 			_consume_events()
 			steps += 1
@@ -96,7 +103,9 @@ func _physics_process(_dt: float) -> void:
 		if sim.match_over and Input.is_action_just_pressed("pass"):
 			setup_local()
 	elif mode == Mode.ONLINE and net != null:
-		net.latest_intent = player_input.gather()
+		var me: int = sim.active[my_team]
+		_human_slot = me
+		net.latest_intent = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
 		# quick rematch
 		if sim.match_over and Input.is_action_just_pressed("pass"):
 			net.send_rematch()
@@ -126,17 +135,33 @@ func _handle_event(e: Dictionary) -> void:
 			_set_banner("GOAL!", Color("ffd85c"), 2.0)
 		"whistle":
 			Sfx.play("whistle")
-			_set_banner("WHISTLE!", Color.WHITE, 1.2)
+			if _banner_t <= 0.0:
+				_set_banner("WHISTLE!", Color.WHITE, 1.2)
 		"penalty":
 			Sfx.play("penalty")
-			var who := "HOME" if e.team == 0 else "AWAY"
-			_set_banner("PENALTY  %s  (interference)" % who, Color("ff9c5c"), 1.8)
+			var mine: bool = e.team == my_team
+			var you: bool = mine and e.slot == _human_slot
+			var who := "YOU" if you else ("YOUR TEAMMATE" if mine else "OPPONENT")
+			var reason: String = str(e.get("reason", "interference")).to_upper()
+			_set_banner("PENALTY: %s — %s" % [who, reason], Color("ff9c5c") if mine else Color("7fe07f"), 3.0)
+			if mine:
+				_set_sub("Checked a player who was nowhere near the puck.\nOnly hit the puck carrier (yellow ring). %d s in the box." % int(Sim.PENALTY_TIME), 4.5)
+			else:
+				_set_sub("POWER PLAY! You have an extra skater for %d seconds." % int(Sim.PENALTY_TIME), 4.0)
 		"shot":
 			Sfx.play("shot", -4.0, 0.9 + e.power * 0.3)
 		"pass":
 			Sfx.play("pass", -6.0)
 		"poke":
-			Sfx.play("hit", -3.0)
+			Sfx.play("hit", -6.0, 1.4)
+		"hit":
+			Sfx.play("hit", -1.0 if e.carrier else -3.0, 0.8)
+			_shake = maxf(_shake, 0.35 if e.carrier else 0.2)
+		"save":
+			Sfx.play("hit", -7.0, 1.6)
+		"penalty_over":
+			if e.team == my_team:
+				_set_sub("Back to full strength.", 2.0)
 		"drop":
 			Sfx.play("drop", -4.0)
 		"period":
@@ -168,6 +193,10 @@ func _handle_event(e: Dictionary) -> void:
 			Sfx.play("drop")
 		"opponent_left":
 			pass
+
+func _set_sub(txt: String, t: float) -> void:
+	_sub = txt
+	_sub_t = t
 
 func _set_banner(txt: String, col: Color, t: float) -> void:
 	_banner = txt
@@ -254,8 +283,7 @@ func _draw() -> void:
 		var pos: Vector2 = item[0]
 		var p: Sim.Player = item[1]
 		if p.in_box:
-			_draw_boxed(p)
-			continue
+			continue   # shown in the HUD instead (the box is off-screen)
 		_draw_player(pos, p, p.slot == hs, st.charge if p.slot == hs else 0.0)
 	_draw_puck(st.puck, st.players)
 	if _flash > 0.0:
@@ -294,7 +322,10 @@ func _draw_rink() -> void:
 		draw_line(Vector2(gx, -Sim.CREASE_R), Vector2(gx, -Sim.GOAL_MOUTH_HALF), RED_LINE, 3.0)
 		draw_line(Vector2(gx, Sim.CREASE_R), Vector2(gx, Sim.GOAL_MOUTH_HALF), RED_LINE, 3.0)
 		# goal line
-		draw_line(Vector2(gx, -hh + 8), Vector2(gx, hh - 8), Color(RED_LINE, 0.6), 4.0)
+		var cy: float = (hh - 8.0) - Sim.CORNER
+		var dxc: float = absf(gx) - (hw - 8.0 - Sim.CORNER)
+		var ylim: float = cy + sqrt(maxf(0.0, Sim.CORNER * Sim.CORNER - dxc * dxc)) - 3.0
+		draw_line(Vector2(gx, -ylim), Vector2(gx, ylim), Color(RED_LINE, 0.6), 4.0)
 		# net
 		var back: float = gx + sx * Sim.NET_DEPTH
 		draw_line(Vector2(gx, -Sim.GOAL_MOUTH_HALF), Vector2(back, -Sim.GOAL_MOUTH_HALF), BOARDS, 6.0)
@@ -337,10 +368,19 @@ func _draw_player(pos: Vector2, p: Sim.Player, controlled: bool, charge: float) 
 	else:
 		var f := ThemeDB.fallback_font
 		draw_string(f, pos + Vector2(-9, 7), str(p.slot % 2 + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color.WHITE)
+	if sim.puck.carrier == p.slot and p.team != my_team and not p.is_goalie:
+		draw_arc(pos, r + 10.0, 0, TAU, 40, Color("ffd85c"), 3.0)
 	if controlled:
-		var pulse := 0.7 + 0.3 * sin(_local_time * 6.0)
-		draw_arc(pos, r + 9.0, 0, TAU, 40, Color(1, 1, 1, 0.9 * pulse), 4.0)
-		draw_polygon(PackedVector2Array([pos + Vector2(0, -r - 26), pos + Vector2(-9, -r - 14), pos + Vector2(9, -r - 14)]), PackedColorArray([Color(1, 1, 1, 0.9)]))
+		var pulse := 0.75 + 0.25 * sin(_local_time * 6.0)
+		draw_arc(pos, r + 8.0, 0, TAU, 40, Color(0, 0, 0, 0.6), 9.0)
+		draw_arc(pos, r + 8.0, 0, TAU, 40, Color(1, 1, 1, pulse), 5.0)
+		var tip := pos + Vector2(0, -r - 16)
+		draw_polygon(PackedVector2Array([tip, tip + Vector2(-13, -18), tip + Vector2(13, -18)]), PackedColorArray([Color.WHITE]))
+		draw_polyline(PackedVector2Array([tip, tip + Vector2(-13, -18), tip + Vector2(13, -18), tip]), Color(0, 0, 0, 0.7), 2.0)
+		if p.check_cd > 0.0 and sim.puck.carrier != p.slot:
+			# check recharging
+			var f := 1.0 - p.check_cd / (Sim.CHECK_TIME + Sim.CHECK_COOLDOWN)
+			draw_arc(pos, r + 15.0, -PI * 0.5, -PI * 0.5 + TAU * f, 24, Color(1, 1, 1, 0.35), 3.0)
 		if charge > 0.0:
 			draw_arc(pos, r + 14.0, -PI * 0.5, -PI * 0.5 + TAU * charge, 32, Color("ffd85c"), 6.0)
 
@@ -374,6 +414,7 @@ var lbl_clock: Label
 var lbl_period: Label
 var banner: Label
 var lbl_hint: Label
+var sub_label: Label
 var pp_label: Label
 
 func _build_hud() -> void:
@@ -391,10 +432,13 @@ func _build_hud() -> void:
 	banner = _mk_label(Vector2(0, 250), 64, Color.WHITE)
 	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	lbl_hint = _mk_label(Vector2(0, 680), 15, Color(1, 1, 1, 0.55))
+	sub_label = _mk_label(Vector2(0, 335), 22, Color.WHITE)
+	sub_label.size.y = 70
+	sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	lbl_hint = _mk_label(Vector2(0, 682), 18, Color(1, 1, 1, 0.8))
 	lbl_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	lbl_hint.text = "WASD/Stick move  ·  Click/A hold = shoot (hold to charge)  ·  E/B pass  ·  F/X check  ·  Q/Y switch"
+	lbl_hint.text = ""
 	_build_touch()
 
 func _mk_label(pos: Vector2, size: int, col: Color) -> Label:
@@ -413,7 +457,8 @@ func _mk_label(pos: Vector2, size: int, col: Color) -> Label:
 func _update_hud() -> void:
 	if sim == null:
 		return
-	lbl_score.text = "%d   :   %d" % [sim.score[0], sim.score[1]]
+	var names := ["YOU", "BOTS"] if mode == Mode.LOCAL else (["YOU", "THEM"] if my_team == 0 else ["THEM", "YOU"])
+	lbl_score.text = "%s   %d  :  %d   %s" % [names[0], sim.score[0], sim.score[1], names[1]]
 	var t := int(ceil(sim.clock))
 	lbl_clock.text = "%d:%02d" % [t / 60, t % 60]
 	if sim.overtime:
@@ -422,19 +467,36 @@ func _update_hud() -> void:
 		lbl_period.text = "PERIOD %d / 3" % sim.period
 	var pp := ""
 	for pen in sim.penalties:
-		pp += "%s player in box %ds%s" % ["HOME" if pen.team == 0 else "AWAY", int(ceil(pen.time_left)), "   "]
+		var mine: bool = pen.team == my_team
+		pp += "%s  %ds    " % ["PENALTY KILL — you're a skater down" if mine else "POWER PLAY — they're a skater down", int(ceil(pen.time_left))]
 	pp_label.text = pp
 	banner.text = _banner if _banner_t > 0.0 else ""
+	sub_label.text = _sub if _sub_t > 0.0 else ""
+	lbl_hint.text = _context_hint()
 	banner.label_settings.font_color = _banner_col
-	if sim.match_over:
-		if mode == Mode.ONLINE:
-			lbl_hint.text = "Press E / B to vote rematch · Esc to menu"
-		else:
-			lbl_hint.text = "Press E / B for instant rematch · Esc to menu"
-	elif sim.phase == Sim.Phase.FACEOFF_WAIT:
+	if sim.phase == Sim.Phase.FACEOFF_WAIT:
 		banner.text = "READY..." if _banner_t <= 0.0 else _banner
 		if _banner_t <= 0.0:
 			banner.label_settings.font_color = Color.WHITE
+
+## What the two main buttons do right now.
+func _context_hint() -> String:
+	if sim.match_over:
+		return "E / B: %s   ·   Esc: menu" % ("vote rematch" if mode == Mode.ONLINE else "rematch")
+	var me: int = sim.active[my_team]
+	if me < 0:
+		return ""
+	var p: Sim.Player = sim.players[me]
+	var mate := sim.teammate_of(p)
+	if sim.puck.carrier == me:
+		return "SPACE: hold to charge, release to SHOOT      E: PASS      (aim with WASD or the mouse)"
+	if sim.puck.carrier == mate.slot:
+		return "SPACE or E: CALL FOR THE PASS      WASD: get open"
+	var opp_has := sim.puck.carrier >= 0 and sim.players[sim.puck.carrier].team != my_team \
+		and not sim.players[sim.puck.carrier].is_goalie
+	if opp_has:
+		return "SPACE: BODY-CHECK the puck carrier (yellow ring)      E: switch skater      skate into the puck to poke it"
+	return "Skate to the loose puck to pick it up      E: switch skater"
 
 # ---------------- touch ----------------
 
@@ -472,12 +534,7 @@ func _build_touch() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
-		player_input.mouse_on = true
-		player_input.use_mouse_aim = true
-		player_input.mouse_aim = _to_world(event.position)
-		player_input.external_aim = _aim_from_mouse()
-	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_RIGHT:
-		player_input.use_mouse_aim = not player_input.use_mouse_aim
+		player_input.mouse_moved(_to_world(event.position))
 	# touch stick: left half drag
 	if event is InputEventScreenTouch:
 		if event.pressed and event.position.x < VIEW_W * 0.5:
@@ -491,20 +548,11 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag and _touch_ids.has(event.index):
 		var v: Vector2 = (event.position - _stick_origin) / 90.0
 		_stick_vec = v.limit_length(1.0)
-		_touch_move = _stick_vec
+		player_input.touch_move = _stick_vec
 	# reload / quit shortcuts
 	if event.is_action_pressed("ui_cancel"):
 		get_tree().change_scene_to_file("res://scenes/main.tscn")
 
-var _touch_move := Vector2.ZERO
-
-func _aim_from_mouse() -> Vector2:
-	if sim == null:
-		return Vector2.ZERO
-	var hs: int = sim.active[my_team]
-	var pp: Vector2 = sim.players[hs].pos
-	var d: Vector2 = player_input.mouse_aim - pp
-	return d.normalized() if d.length() > 12.0 else Vector2.ZERO
 
 func _to_world(screen: Vector2) -> Vector2:
 	# view node sits centered with scale 0.67; invert
