@@ -166,12 +166,18 @@ func _room_hello(room: Dictionary) -> void:
 
 func _start_match(room: Dictionary) -> void:
 	room.sim = Sim.new()
+	_human_draws(room)
 	room.rematch = {}
 	room.intents = {}
 	room.state = "playing"
 	var e := {"kind": "start", "names": room.names.values()}
 	broadcast_event(room, e)
 	print("[server] room %s match started" % room.code)
+
+## Teams with a human take faceoffs with the SHOOT button; bot teams react on their own.
+func _human_draws(room: Dictionary) -> void:
+	for id in room.teams:
+		room.sim.auto_draw[room.teams[id]] = false
 
 @rpc("any_peer", "call_remote", "unreliable")
 func c2s_input(intent: Dictionary) -> void:
@@ -194,6 +200,7 @@ func c2s_rematch() -> void:
 	room.rematch[id] = true
 	if room.rematch.size() >= room.peers.size():
 		room.sim = Sim.new()
+		_human_draws(room)
 		room.rematch = {}
 		broadcast_event(room, {"kind": "restart"})
 		print("[server] room %s rematch" % room.code)
@@ -252,6 +259,7 @@ func broadcast_snapshot(room: Dictionary) -> void:
 		"period": sim.period,
 		"phase": sim.phase,
 		"phase_t": sim.phase_t,
+		"draw_t": sim.draw_t,
 		"overtime": sim.overtime,
 		"match_over": sim.match_over,
 		"winner": sim.winner,
