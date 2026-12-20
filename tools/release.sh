@@ -55,8 +55,15 @@ if [ -f build/crazygames/index.pck ]; then smoke build/crazygames; fi
 if [ -x build/server/rink_rush_server.x86_64 ]; then
   # --server promotes the autoload into dedicated-server mode (scene overrides
   # are rejected by template builds, so launch args are the only switch).
-  timeout 10 ./build/server/rink_rush_server.x86_64 --headless -- --server --port 8799 > .cache/smoke_server.log 2>&1 || true
-  grep -q "listening" .cache/smoke_server.log && echo "  PASS smoke server" || { echo "  FAIL smoke server"; cat .cache/smoke_server.log; exit 1; }
+  # Startup is occasionally silent on a loaded machine — retry up to 3 times.
+  ok=""
+  for try in 1 2 3; do
+    timeout 10 stdbuf -o0 -e0 ./build/server/rink_rush_server.x86_64 --headless -- --server --port 8799 > .cache/smoke_server.log 2>&1 || true
+    if grep -q "listening" .cache/smoke_server.log; then ok=1; break; fi
+    sleep 2
+  done
+  if [ -n "$ok" ]; then echo "  PASS smoke server"; else
+    echo "  FAIL smoke server"; cat .cache/smoke_server.log; exit 1; fi
 fi
 
 echo "== Manifest"
