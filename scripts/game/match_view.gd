@@ -111,6 +111,29 @@ func _process(delta: float) -> void:
 			a[k] = maxf(0.0, a[k] - delta)
 	queue_redraw()
 	_update_hud()
+	if OS.has_feature("web"):
+		_web_state_bridge(delta)
+
+## Headless-QA bridge: expose match state as window.render_game_to_text() so
+## browser test runners (web-game-playtest) can assert on it.
+var _web_bridge_t := 0.0
+
+const PHASE_NAMES := ["FACEOFF_WAIT", "PLAY", "GOAL_CELEB", "PENALTY_STOP", "PERIOD_BREAK", "GAME_OVER"]
+
+func _web_state_bridge(dt: float) -> void:
+	_web_bridge_t -= dt
+	if _web_bridge_t > 0.0:
+		return
+	_web_bridge_t = 0.4
+	var pn: String = PHASE_NAMES[sim.phase] if sim != null and sim.phase < PHASE_NAMES.size() else "BOOT"
+	var js := "window.__rr_state = '%s';" % JSON.stringify({
+		"phase": pn, "period": sim.period if sim != null else 0,
+		"score0": sim.score[0] if sim != null else -1,
+		"score1": sim.score[1] if sim != null else -1,
+		"rookie": get_tree().get_meta("rookie", false),
+	})
+	JavaScriptBridge.eval(js, true)
+	JavaScriptBridge.eval("window.render_game_to_text = function(){ return window.__rr_state || ''; };", true)
 
 func _physics_process(_dt: float) -> void:
 	if sim == null:

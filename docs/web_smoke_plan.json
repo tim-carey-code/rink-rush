@@ -1,0 +1,9 @@
+{"steps":[
+ {"capture":"menu-load"},
+ {"press":"Enter"},
+ {"expectState":{"phase":"FACEOFF_WAIT"}},
+ {"capture":"match-loaded"},
+ {"hold":["Space",3000]},
+ {"expectState":{"phase":"PLAY"}},
+ {"capture":"in-play"}
+],"viewport":[1280,800]}
