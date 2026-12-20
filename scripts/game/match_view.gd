@@ -37,8 +37,9 @@ var _acc := 0.0
 
 # online interpolation state
 var net: Node = null              # MatchNet (scripts/net/net_client.gd)
-var _snaps: Array = []            # [{t, players:[[x,y],...], puck:[x,y]}]
+var _snaps: Array = []            # [{t, players:[x0,y0,...], puck:[x,y]}]
 var _local_time := 0.0
+var _snap_time_offset := INF      # server clock minus local clock, set on first snapshot
 
 # fx
 var _flash := 0.0                 # white flash on goal
@@ -264,6 +265,7 @@ func _handle_event(e: Dictionary) -> void:
 			Sfx.play("pass", -4.0, 0.8)
 		"restart", "start":
 			_snaps.clear()
+			_snap_time_offset = INF
 			_over = false
 			CrazySDK.set_gameplay(true)
 			_set_banner("MATCH START", Color.WHITE, 1.4)
@@ -283,6 +285,12 @@ func _set_banner(txt: String, col: Color, t: float) -> void:
 # ---------------- online snapshots ----------------
 
 func _on_snapshot(snap: Dictionary) -> void:
+	# Ignore snapshots from an incompatible server contract.
+	if snap.get("v", 0) != 1:
+		return
+	if _snap_time_offset == INF:
+		# The server stamps snapshots with ITS uptime; align it with ours once.
+		_snap_time_offset = snap.t - _local_time
 	_snaps.append(snap)
 	while _snaps.size() > 20:
 		_snaps.pop_front()
@@ -321,7 +329,8 @@ func _render_state() -> Dictionary:
 			out.players.append([p.pos, p])
 		out.puck = Vector2(sim.puck.pos)
 		return out
-	var rt := _local_time - SNAP_DELAY
+	# Render 90 ms behind the SERVER clock so a full buffer always exists.
+	var rt: float = _local_time + _snap_time_offset - SNAP_DELAY
 	var a: Dictionary = _snaps[0]
 	var b: Dictionary = _snaps[0]
 	for s in _snaps:
@@ -333,16 +342,23 @@ func _render_state() -> Dictionary:
 	if b.t < rt:
 		b = a
 	var f := 0.0 if b.t <= a.t else clampf((rt - a.t) / maxf(0.001, b.t - a.t), 0.0, 1.0)
-	for i in a.players.size():
-		var pa: Vector2 = Vector2(a.players[i][0], a.players[i][1])
-		var pb: Vector2 = Vector2(b.players[i][0], b.players[i][1])
+	for i in sim.players.size():
+		# players arrive flat: [x0,y0,x1,y1,...]
+		var idx := i * 2
+		if idx + 1 >= a.players.size():
+			break
+		var pa := Vector2(a.players[idx], a.players[idx + 1])
+		var pb := Vector2(b.players[idx], b.players[idx + 1]) if idx + 1 < b.players.size() else pa
 		var pos := pa.lerp(pb, f)
 		var p: Sim.Player = sim.players[i]
 		p.pos = pos
 		p.in_box = a.boxed[i] if i < a.boxed.size() else p.in_box
 		out.players.append([pos, p])
 	out.puck = Vector2(a.puck[0], a.puck[1]).lerp(Vector2(b.puck[0], b.puck[1]), f)
-	out.charge = b.charge
+	# charges are per team: the charge of MY team's active skater
+	var ch: Array = b.get("charges", [0.0, 0.0])
+	var ti: int = clampi(my_team, 0, ch.size() - 1)
+	out.charge = ch[ti]
 	return out
 
 # ---------------- drawing ----------------
