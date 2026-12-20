@@ -1,0 +1,50 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Godot 4.8 and export templates
+        run: |
+          set -euo pipefail
+          BASE=https://github.com/godotengine/godot/releases/download/4.8-stable
+          mkdir -p /tmp/godot-bin
+          curl -sL -o /tmp/godot.zip "$BASE/Godot_v4.8-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot-bin
+          sudo install /tmp/godot-bin/Godot_v4.8-stable_linux.x86_64 /usr/local/bin/godot
+          curl -sL -o /tmp/templates.tpz "$BASE/Godot_v4.8-stable_export_templates.tpz"
+          mkdir -p ~/.local/share/godot/export_templates
+          cd ~/.local/share/godot/export_templates
+          unzip -q /tmp/templates.tpz
+          mv templates 4.8.stable
+          godot --version
+
+      - name: Import, test, export, smoke
+        run: tools/release.sh godot
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rink-rush-${{ github.ref_name }}
+          path: |
+            build/web
+            build/server
+            build/MANIFEST.txt
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/MANIFEST.txt
