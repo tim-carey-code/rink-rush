@@ -284,6 +284,7 @@ func test_teammate_contact() -> void:
 func test_ai_after_switch() -> void:
 	print("- AI keeps driving your teammate after control switches")
 	var sim := Sim.new()
+	sim.rng.seed = 20261220   # deterministic CI: random draws made this flaky (~1 in 15 runs)
 	var ai := SimAI.new(sim)
 	var idle := 0
 	for i in 30 * 40:

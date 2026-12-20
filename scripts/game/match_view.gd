@@ -41,6 +41,13 @@ var _snaps: Array = []            # [{t, players:[x0,y0,...], puck:[x,y]}]
 var _local_time := 0.0
 var _snap_time_offset := INF      # server clock minus local clock, set on first snapshot
 
+# Client-side movement prediction (online): a ghost copy of the controlled
+# skater integrates the same movement math (Sim.step_move) against local input
+# between snapshots, so movement responds instantly instead of after ~90 ms.
+# Snapshots correct the ghost: big error snaps, small error eases out.
+var _ghost: Sim.Player = null
+var _ghost_shot_armed := false    # local windup tracking (press -> shooting)
+
 # fx
 var _flash := 0.0                 # white flash on goal
 var _shake := 0.0
@@ -130,10 +137,59 @@ func _physics_process(_dt: float) -> void:
 	elif mode == Mode.ONLINE and net != null:
 		var me: int = sim.active[my_team]
 		_human_slot = me
-		net.latest_intent = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
+		var it: Dictionary = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
+		net.latest_intent = it
+		_predict(me, it, get_physics_process_delta_time())
 		# quick rematch
 		if sim.match_over and Input.is_action_just_pressed("pass"):
 			_rematch()
+
+func _predict(me: int, it: Dictionary, dt: float) -> void:
+	if me < 0 or me >= sim.players.size():
+		_ghost = null
+		return
+	var auth: Sim.Player = sim.players[me]
+	if _ghost == null or _ghost.slot != me:
+		_ghost = Sim.Player.new()
+		_ghost.slot = me
+		_ghost.team = auth.team
+		_ghost.is_goalie = auth.is_goalie
+		_ghost.pos = auth.pos
+		_ghost.vel = auth.vel
+		_ghost.facing = auth.facing
+	# Modifiers the server owns drift in with snapshots; we track our own
+	# shot windup locally because it is immediate feedback.
+	_ghost.stun = auth.stun
+	_ghost.in_box = auth.in_box
+	if sim.phase != Sim.Phase.PLAY:
+		# Stoppages freeze the server sim; pin the ghost so the skater does
+		# not visibly skate during faceoffs and celebrations.
+		_ghost.pos = auth.pos
+		_ghost.vel = auth.vel
+		_ghost_shot_armed = it.get("sh", false)
+		return
+	var sh: bool = it.get("sh", false)
+	var has_puck: bool = sim.puck.carrier == me
+	if sh and not _ghost_shot_armed and has_puck and not auth.is_goalie:
+		_ghost.shooting = true
+		_ghost.charge = 0.0
+	if _ghost.shooting:
+		_ghost.charge = minf(1.0, _ghost.charge + dt / Sim.CHARGE_TIME)
+		if not sh:
+			_ghost.shooting = false   # the real shot happens server-side
+	_ghost_shot_armed = sh
+	var ck: bool = it.get("ck", false)
+	if ck and not auth.prev_ck and auth.check_cd <= 0.0 and not has_puck:
+		var cmove := Vector2(it.get("mx", 0.0), it.get("my", 0.0))
+		if cmove.length() > 0.05:
+			_ghost.check_t = Sim.CHECK_TIME
+			_ghost.check_dir = cmove.normalized()
+	auth.prev_ck = ck
+	var move := Vector2(it.get("mx", 0.0), it.get("my", 0.0))
+	if move.length() > 1.0:
+		move = move.normalized()
+	var aim := Vector2(it.get("ax", 0.0), it.get("ay", 0.0))
+	sim.step_move(_ghost, move, dt, aim)
 
 ## Rematch after a finished match. Local matches get a midgame ad first.
 func _rematch() -> void:
@@ -266,6 +322,7 @@ func _handle_event(e: Dictionary) -> void:
 		"restart", "start":
 			_snaps.clear()
 			_snap_time_offset = INF
+			_ghost = null
 			_over = false
 			CrazySDK.set_gameplay(true)
 			_set_banner("MATCH START", Color.WHITE, 1.4)
@@ -297,6 +354,7 @@ func _on_snapshot(snap: Dictionary) -> void:
 	# mirror rule state into the local sim copy for HUD display
 	sim.score = [snap.score[0], snap.score[1]]
 	sim.clock = snap.clock
+	sim.puck.carrier = snap.get("carrier", sim.puck.carrier)
 	sim.period = snap.period
 	sim.phase = snap.phase
 	sim.phase_t = snap.phase_t
@@ -342,6 +400,7 @@ func _render_state() -> Dictionary:
 	if b.t < rt:
 		b = a
 	var f := 0.0 if b.t <= a.t else clampf((rt - a.t) / maxf(0.001, b.t - a.t), 0.0, 1.0)
+	var hs: int = sim.active[my_team]
 	for i in sim.players.size():
 		# players arrive flat: [x0,y0,x1,y1,...]
 		var idx := i * 2
@@ -350,6 +409,13 @@ func _render_state() -> Dictionary:
 		var pa := Vector2(a.players[idx], a.players[idx + 1])
 		var pb := Vector2(b.players[idx], b.players[idx + 1]) if idx + 1 < b.players.size() else pa
 		var pos := pa.lerp(pb, f)
+		if mode == Mode.ONLINE and _ghost != null and i == hs:
+			var err: Vector2 = pos - _ghost.pos
+			if err.length() > 40.0:
+				_ghost.pos = pos       # teleport-level divergence: snap
+			else:
+				_ghost.pos += err * 0.2  # small drift: ease out over frames
+			pos = _ghost.pos
 		var p: Sim.Player = sim.players[i]
 		p.pos = pos
 		p.in_box = a.boxed[i] if i < a.boxed.size() else p.in_box

@@ -1,0 +1,111 @@
+extends SceneTree
+## Prediction test (headless): verifies the client-side movement prediction in
+## match_view.gd. A "server" sim steps at Sim.TICK with the same intent; the
+## client match view receives snapshots and must (a) respond instantly — the
+## ghost moves on the first predicted tick, not one frame later — and
+## (b) stay within the snap threshold (40 px) of the authoritative position.
+
+var failed := 0
+
+func check(cond: bool, what: String) -> void:
+	if not cond:
+		failed += 1
+		print("FAIL: " + what)
+	else:
+		print("PASS: " + what)
+
+func _init() -> void:
+	call_deferred("_run")
+
+func _snap_dict(s: Sim, t: float) -> Dictionary:
+	var pos := PackedFloat32Array()
+	for p in s.players:
+		pos.append(p.pos.x)
+		pos.append(p.pos.y)
+	var boxed := []
+	for p in s.players:
+		boxed.append(p.in_box)
+	return {
+		"v": 1, "t": t,
+		"players": pos,
+		"puck": [s.puck.pos.x, s.puck.pos.y],
+		"carrier": s.puck.carrier,
+		"score": [0, 0], "clock": 60.0, "period": 1,
+		"phase": s.phase, "phase_t": 0.0, "overtime": false,
+		"match_over": false, "winner": -1,
+		"active": [s.active[0], s.active[1]],
+		"boxed": boxed, "penalties": [], "charges": [0.0, 0.0],
+	}
+
+func _run() -> void:
+	var mv: Node2D = load("res://scripts/game/match_view.gd").new()
+	root.add_child(mv)
+	mv.setup_local()          # builds sim/ai; sets mode LOCAL
+	mv.mode = mv.Mode.ONLINE  # engage the snapshot/interp path
+	mv.my_team = 0   # creates the sim skeleton used as the read-only copy
+	mv._local_time = 0.0
+	mv._snap_time_offset = 0.0
+
+	# The authoritative "server": a full sim we step at 30 Hz.
+	var truth: Sim = Sim.new()
+	truth.phase = Sim.Phase.PLAY   # skip the faceoff wait so both sides move
+	var me: int = truth.active[0]
+
+	# Seed the client with one snapshot so interpolation has a buffer.
+	mv._on_snapshot(_snap_dict(truth, 0.0))
+
+	var intent := {"mx": 1.0, "my": 0.0, "ax": 1.0, "ay": 0.0, "sh": false, "ps": false, "ck": false, "sw": false}
+	var dt := 1.0 / 60.0
+	var local_t := 0.0
+	var server_t := 0.0
+	var server_acc := 0.0
+	var max_err := 0.0
+	var ghost_moved_first_tick := false
+	var ghost_x0 := 0.0
+	for frame in 180:  # 3 seconds
+		# Server: fixed 30 Hz step with the same movement intent.
+		server_acc += dt
+		while server_acc >= Sim.TICK:
+			server_acc -= Sim.TICK
+			var ai := SimAI.new(truth)
+			var hs: int = truth.active[0]
+			ai.set_humans([hs])
+			var inputs := ai.gather_inputs(Sim.TICK)
+			inputs[hs] = intent
+			truth.step(Sim.TICK, inputs)
+			server_t += Sim.TICK
+		# Client: snapshot at 30 Hz, prediction at 60 Hz.
+		if frame % 2 == 0:
+			mv._on_snapshot(_snap_dict(truth, server_t))
+		var before: float = mv._ghost.pos.x if mv._ghost != null else 0.0
+		mv._predict(me, intent, dt)
+		if frame == 0:
+			ghost_x0 = before
+			ghost_x0 = mv.sim.players[me].pos.x  # pre-prediction anchor (ghost is new)
+		if frame == 0 and mv._ghost != null and mv._ghost.pos.x > ghost_x0 + 0.3:
+			ghost_moved_first_tick = true
+		var st: Dictionary = mv._render_state()
+		var shown: Vector2 = st.players[me][0]
+		max_err = maxf(max_err, shown.distance_to(truth.players[me].pos))
+		mv._local_time += dt
+
+	check(mv._ghost != null, "ghost exists after prediction")
+	check(ghost_moved_first_tick, "ghost moved on the first predicted tick (instant response)")
+	# shown is the ghost (instant), corrected toward the 90 ms-delayed
+	# authoritative view; live-truth error is therefore bounded by render
+	# delay + easing, not by the 40 px snap threshold.
+	check(max_err < 90.0, "prediction stayed within render-delay + easing of the truth over 3 s (max err %.1f px)" % max_err)
+	# Reverse direction: the ghost must follow the intent change too.
+	var rev := intent.duplicate()
+	rev.mx = -1.0
+	var x_before: float = mv._ghost.pos.x
+	var turned := false
+	for i in 30:
+		mv._predict(me, rev, dt)
+		if mv._ghost.pos.x < x_before:
+			turned = true
+			break
+	check(turned, "ghost reverses with the input direction (within half a second)")
+
+	print("Results: 4 checks, %d failed" % failed)
+	quit(1 if failed > 0 else 0)

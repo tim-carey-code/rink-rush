@@ -277,6 +277,7 @@ func broadcast_snapshot(room: Dictionary) -> void:
 		"t": Time.get_ticks_msec() / 1000.0,
 		"players": pos,          # flat [x0,y0,x1,y1,...] per slot
 		"puck": [sim.puck.pos.x, sim.puck.pos.y],
+		"carrier": sim.puck.carrier,
 		"score": [sim.score[0], sim.score[1]],
 		"clock": sim.clock,
 		"period": sim.period,

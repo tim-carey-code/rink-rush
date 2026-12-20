@@ -466,6 +466,14 @@ func _player_tick(p: Player, inp: Dictionary, dt: float) -> void:
 				if (ps_press or sw_press) and active[p.team] == p.slot and not mate.in_box:
 					set_active(p.team, mate.slot)
 
+	# Movement integration is shared with the client-side prediction
+	# (match_view.gd): identical math keeps prediction drift bounded and
+	# lets snapshots correct it.
+	step_move(p, move, dt, aim)
+
+## Movement integration shared by step() and the client-side prediction:
+## windup slowdown, acceleration, facing and board constraint.
+func step_move(p: Player, move: Vector2, dt: float, aim := Vector2.ZERO) -> void:
 	# While winding up, carrier slows down (windup commitment)
 	if p.shooting and move.length() > 0.1:
 		move = move * 0.5
