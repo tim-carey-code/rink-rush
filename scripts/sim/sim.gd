@@ -131,6 +131,10 @@ var overtime := false
 var match_over := false
 var winner := -1            # -1 tie, else team index
 var active := [-1, -1]      # per team: slot of the human/AI-controlled skater
+# Per-team AI strength (1.0 = full-strength bots). Rookie mode lowers the
+# OPPONENT's team so new players get a fair first run; the human's own
+# teammate stays at full strength so the game still feels like hockey.
+var bot_skill := [1.0, 1.0]
 var events: Array[Dictionary] = []   # consumed by caller each tick
 
 func _init() -> void:

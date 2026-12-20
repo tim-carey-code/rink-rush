@@ -10,6 +10,9 @@ func _ready() -> void:
 	cfg.load("user://settings.cfg")
 	var url: String = cfg.get_value("net", "server", "ws://127.0.0.1:8787")
 	%ServerEdit.text = url
+	%RookieCheck.button_pressed = cfg.get_value("game", "rookie", true)
+	%RookieCheck.toggled.connect(_on_rookie_toggled)
+	get_tree().set_meta("rookie", %RookieCheck.button_pressed)
 	%PlayBots.grab_focus()
 	CrazySDK.set_gameplay(false)
 	_apply_platform()
@@ -51,8 +54,16 @@ func _save_server() -> void:
 	cfg.set_value("net", "server", %ServerEdit.text.strip_edges())
 	cfg.save("user://settings.cfg")
 
+func _on_rookie_toggled(on: bool) -> void:
+	get_tree().set_meta("rookie", on)
+	var cfg := ConfigFile.new()
+	cfg.load("user://settings.cfg")
+	cfg.set_value("game", "rookie", on)
+	cfg.save("user://settings.cfg")
+
 func _on_play_bots() -> void:
 	get_tree().set_meta("match_mode", "local")
+	get_tree().set_meta("rookie", %RookieCheck.button_pressed)
 	get_tree().change_scene_to_file("res://scenes/match.tscn")
 
 func _on_create_room() -> void:

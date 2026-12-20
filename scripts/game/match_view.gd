@@ -64,9 +64,11 @@ var _ad_after_goal := false
 
 @onready var hud_layer: CanvasLayer = $HUD
 
-func setup_local() -> void:
+func setup_local(rookie := false) -> void:
 	mode = Mode.LOCAL
 	sim = Sim.new()
+	if rookie:
+		sim.bot_skill[1] = SimAI.ROOKIE_SKILL
 	ai = SimAI.new(sim)
 	ai.set_human(sim.active[0])
 
@@ -92,7 +94,7 @@ func _ready() -> void:
 		setup_online(net, net.my_team)
 		_set_banner("WAITING FOR SERVER...", Color.WHITE, 1.0)
 	else:
-		setup_local()
+		setup_local(get_tree().get_meta("rookie", false))
 	CrazySDK.set_gameplay(true)
 
 func _process(delta: float) -> void:
