@@ -1,6 +1,8 @@
 {"steps":[
  {"capture":"menu-load"},
  {"press":"Enter"},
+ {"capture":"play-screen"},
+ {"press":"Enter"},
  {"expectState":{"phase":"FACEOFF_WAIT"}},
  {"capture":"match-loaded"},
  {"hold":["Space",3000]},

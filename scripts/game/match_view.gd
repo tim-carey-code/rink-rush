@@ -14,8 +14,8 @@ const BLUE_LINE := Palette.BLUE_LINE
 const FIT_HALF := Vector2(Sim.HALF_X + 14.0, Sim.HALF_Y + 14.0)
 const PauseScreen := preload("res://scenes/ui/pause_screen.tscn")
 const ResultsScreen := preload("res://scenes/ui/results_screen.tscn")
-const ConfirmDialog := preload("res://scenes/ui/confirm_dialog.tscn")
 const SNAP_DELAY := 0.09    # interpolation buffer (seconds)
+const DRAW_GOLD := Color("ffd85c")
 
 # Player sprite sheets (tools/make_player_sprites.py). Each frame is 192 px =
 # 96 world units, faces +x, and is centred on the player.
@@ -55,11 +55,16 @@ var _ghost_shot_armed := false    # local windup tracking (press -> shooting)
 var _flash := 0.0                 # short team-tinted flash on goal
 var _flash_col := Color.WHITE
 var _shake := 0.0
-var _last_shoot_held := false
 var _over := false
 var _human_slot := 0
 var _ad_pending := false          # CrazyGames: show a midgame ad at the next safe point
 var _ad_after_goal := false
+
+# Faceoff draw feedback, shown in the hint bar.
+var _draw_msg := ""
+var _draw_msg_t := 0.0
+var _draws_won := 0               # stop explaining the draw once the player has the hang of it
+var _version_mismatch := false
 
 @onready var hud: MatchHud = $HUD/Hud
 @onready var overlays: ScreenStack = $HUD/Overlays
@@ -91,6 +96,7 @@ func setup_local(rookie := false) -> void:
 		sim.bot_skill[1] = SimAI.ROOKIE_SKILL
 	ai = SimAI.new(sim)
 	ai.set_human(sim.active[0])
+	sim.auto_draw[my_team] = false
 
 func setup_online(net_client: Node, team: int) -> void:
 	mode = Mode.ONLINE
@@ -127,7 +133,7 @@ func _ready() -> void:
 	hud.set_teams(_team_names())
 	hud.touch_action.connect(_on_touch_action)
 	hud.pause_pressed.connect(_open_pause)
-	hud.set_touch_enabled(CrazySDK.wants_touch_controls(), mode == Mode.ONLINE)
+	hud.set_touch_enabled(CrazySDK.wants_touch_controls())
 	if online:
 		hud.show_status("CONNECTING…", "")
 	CrazySDK.set_gameplay(true)
@@ -155,6 +161,7 @@ func _process(delta: float) -> void:
 	player_input.now = _local_time
 	_flash = maxf(0.0, _flash - delta * 3.5)
 	_shake = maxf(0.0, _shake - delta * 3.0)
+	_draw_msg_t = maxf(0.0, _draw_msg_t - delta)
 	for a in _anim.values():
 		for k in ["shot", "check", "down", "save"]:
 			a[k] = maxf(0.0, a[k] - delta)
@@ -205,8 +212,8 @@ func _physics_process(_dt: float) -> void:
 			_human_slot = hslot
 			inputs[hslot] = player_input.gather(sim.players[hslot].pos)
 			sim.step(Sim.TICK, inputs)
-		_consume_events()
-		steps += 1
+			_consume_events()
+			steps += 1
 		# CrazyGames midgame ad at a natural break (after a goal / between periods).
 		# The SDK pauses the tree while it runs and enforces its own 3-minute cooldown.
 		if _ad_pending:
@@ -219,7 +226,14 @@ func _physics_process(_dt: float) -> void:
 		var me: int = sim.active[my_team]
 		_human_slot = me
 		var it: Dictionary = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
+		# Online play goes on behind the menu, so navigating it must not skate,
+		# shoot or check. Send explicit neutrals: the server keeps the last intent.
+		if overlays.has_screen():
+			for k in it:
+				it[k] = false if it[k] is bool else 0.0
 		net.latest_intent = it
+		# Only faceoffs get the SHOOT tap hold; everywhere else taps go out as-is.
+		net.faceoff_active = sim.phase == Sim.Phase.FACEOFF_WAIT or sim.draw_t > 0.0
 		_predict(me, it, get_physics_process_delta_time())
 		# quick rematch
 		if sim.match_over and _results != null and Input.is_action_just_pressed("pass"):
@@ -265,11 +279,13 @@ func _predict(me: int, it: Dictionary, dt: float) -> void:
 	# shot windup locally because it is immediate feedback.
 	_ghost.stun = auth.stun
 	_ghost.in_box = auth.in_box
-	if sim.phase != Sim.Phase.PLAY:
-		# Stoppages freeze the server sim; pin the ghost so the skater does
-		# not visibly skate during faceoffs and celebrations.
+	if sim.phase != Sim.Phase.PLAY or sim.draw_t > 0.0:
+		# Stoppages freeze the server sim, and the server holds both centers
+		# during the faceoff draw; pin the ghost so the skater does not skate
+		# and rubber-band back.
 		_ghost.pos = auth.pos
 		_ghost.vel = auth.vel
+		_ghost.pushing = false
 		_ghost_shot_armed = it.get("sh", false)
 		return
 	var sh: bool = it.get("sh", false)
@@ -292,6 +308,8 @@ func _predict(me: int, it: Dictionary, dt: float) -> void:
 	var move := Vector2(it.get("mx", 0.0), it.get("my", 0.0))
 	if move.length() > 1.0:
 		move = move.normalized()
+	if _ghost.stun > 0.0:
+		move = Vector2.ZERO   # checked or beaten on the draw: the server holds us too
 	var aim := Vector2(it.get("ax", 0.0), it.get("ay", 0.0))
 	sim.step_move(_ghost, move, dt, aim)
 
@@ -316,6 +334,7 @@ func _restart_local() -> void:
 	_over = false
 	_flash = 0.0
 	_shake = 0.0
+	_draw_msg_t = 0.0
 	hud.clear_messages()
 	CrazySDK.set_gameplay(true)
 
@@ -330,6 +349,8 @@ func _on_net_event(e: Dictionary) -> void:
 
 func _on_opponent_state(state: String) -> void:
 	match state:
+		"match_start":
+			_on_match_start()
 		"opponent_left":
 			if _results != null:
 				_results.set_status("Your opponent left the room.")
@@ -341,6 +362,26 @@ func _on_opponent_state(state: String) -> void:
 				_results.set_status("Your opponent wants a rematch!")
 			else:
 				_set_sub("Your opponent wants a rematch.", 3.0)
+
+## A new match on the same connection (rematch, or a new opponent): drop
+## everything left over from the previous one.
+func _on_match_start() -> void:
+	_snaps.clear()
+	_snap_time_offset = INF
+	_ghost = null
+	_anim.clear()
+	_over = false
+	_draw_msg_t = 0.0
+	_version_mismatch = false
+	if _results != null or overlays.has_screen():
+		overlays.clear()
+		_results = null
+		get_tree().paused = false
+	CrazySDK.set_gameplay(true)
+	hud.clear_status()
+	hud.clear_messages()
+	_set_banner("FACEOFF", Palette.TEXT, 1.4, MatchHud.PRI_PLAY)
+	Sfx.play("drop")
 
 func _anim_of(slot: int) -> Dictionary:
 	if not _anim.has(slot):
@@ -419,6 +460,17 @@ func _handle_event(e: Dictionary) -> void:
 		"drop":
 			Sfx.play("drop", -4.0)
 			_set_banner("GO!", Palette.TEXT, 0.65, MatchHud.PRI_PLAY)
+		"draw_early":
+			if e.team == my_team:
+				_set_draw_msg("Too early! Wait for the puck to hit the ice.", 1.6)
+		"draw_won":
+			Sfx.play("pass", -5.0, 1.15)
+			_anim_of(e.slot).shot = 0.18
+			if e.team == my_team:
+				_draws_won += 1
+				_set_draw_msg("You won the draw!", 1.1)
+			else:
+				_set_draw_msg("Lost the draw", 1.0)
 		"period":
 			Sfx.play("buzzer", -2.0)
 			_set_banner("PERIOD %d" % e.period, Palette.TEXT, 1.6, MatchHud.PRI_PENALTY)
@@ -442,21 +494,6 @@ func _handle_event(e: Dictionary) -> void:
 			Sfx.play("hit", -8.0, 0.7)
 		"clear":
 			Sfx.play("pass", -4.0, 0.8)
-		"restart", "start":
-			_snaps.clear()
-			_snap_time_offset = INF
-			_ghost = null
-			_over = false
-			if _results != null or overlays.has_screen():
-				overlays.clear()
-				_results = null
-				get_tree().paused = false
-			CrazySDK.set_gameplay(true)
-			hud.clear_status()
-			_set_banner("FACEOFF", Palette.TEXT, 1.4, MatchHud.PRI_PLAY)
-			Sfx.play("drop")
-		"opponent_left":
-			pass
 
 func _set_sub(txt: String, t: float) -> void:
 	if overlays.has_screen():
@@ -483,8 +520,11 @@ func _scorer_line(e: Dictionary) -> String:
 # ---------------- online snapshots ----------------
 
 func _on_snapshot(snap: Dictionary) -> void:
-	# Ignore snapshots from an incompatible server contract.
-	if snap.get("v", 0) != 1:
+	# Ignore snapshots from an incompatible server contract, and say so.
+	if snap.get("v", 0) != Sim.SNAPSHOT_VERSION:
+		if not _version_mismatch:
+			_version_mismatch = true
+			hud.show_status("VERSION MISMATCH", "The game and server are on different versions. Try reloading.")
 		return
 	if _snap_time_offset == INF:
 		# The server stamps snapshots with ITS uptime; align it with ours once.
@@ -500,12 +540,18 @@ func _on_snapshot(snap: Dictionary) -> void:
 	sim.period = snap.period
 	sim.phase = snap.phase
 	sim.phase_t = snap.phase_t
+	sim.draw_t = snap.get("draw_t", 0.0)
+	if net != null:
+		sim.draw_window = net.draw_window    # from the one-time start event
 	sim.overtime = snap.overtime
 	sim.match_over = snap.match_over
 	sim.winner = snap.winner
 	sim.active = [snap.active[0], snap.active[1]]
 	for i in snap.boxed.size():
 		sim.players[i].in_box = snap.boxed[i]
+	var stun = snap.get("stun", [])
+	for i in mini(stun.size(), sim.players.size()):
+		sim.players[i].stun = stun[i]
 	sim.penalties.clear()
 	for p in snap.penalties:
 		var pen := Sim.Penalty.new()
@@ -558,6 +604,7 @@ func _render_state() -> Dictionary:
 			else:
 				_ghost.pos += err * 0.2  # small drift: ease out over frames
 			pos = _ghost.pos
+			sim.players[i].pushing = _ghost.pushing
 		var p: Sim.Player = sim.players[i]
 		p.pos = pos
 		p.in_box = a.boxed[i] if i < a.boxed.size() else p.in_box
@@ -586,7 +633,8 @@ func _draw() -> void:
 		if p.in_box:
 			continue   # shown in the HUD instead (the box is off-screen)
 		_draw_player(pos, p, p.slot == hs, st.charge if p.slot == hs else 0.0)
-	_draw_puck(st.puck, st.players)
+	if not _draw_faceoff(st.puck):
+		_draw_puck(st.puck, st.players)
 	if _flash > 0.0:
 		var vr := _world_view_rect()
 		draw_rect(vr, Color(_flash_col, 0.22 * _flash))
@@ -617,6 +665,7 @@ func _draw_rink() -> void:
 	for sx in [-1.0, 1.0]:
 		draw_line(Vector2(sx * 460.0, -hh + 8), Vector2(sx * 460.0, hh - 8), Color(BLUE_LINE, 0.7), 6.0)
 	# faceoff circles + dots
+	draw_arc(Vector2.ZERO, 105.0, 0, TAU, 48, Color(BLUE_LINE, 0.65), 4.0)
 	draw_circle(Vector2.ZERO, 7.0, RED_LINE)
 	for sx in [-1.0, 1.0]:
 		for sy in [-1.0, 1.0]:
@@ -778,6 +827,26 @@ func _draw_puck(pos: Vector2, players: Array) -> void:
 	draw_circle(pos + Vector2(-2.5, -2.5), Sim.PUCK_R * 0.3, Color(1, 1, 1, 0.6 if carried else 0.85))
 
 
+## Faceoff: the ref holds the puck over the dot, a ring closes in during SET,
+## and flashes when the puck hits the ice. Returns true if it drew the puck.
+func _draw_faceoff(puck_pos: Vector2) -> bool:
+	if sim.phase == Sim.Phase.FACEOFF_WAIT:
+		var setting: bool = sim.phase_t <= Sim.FACEOFF_SET
+		var k: float = clampf(sim.phase_t / Sim.FACEOFF_SET, 0.0, 1.0) if setting else 1.0
+		if setting:
+			draw_arc(Vector2.ZERO, 14.0 + 70.0 * k, 0, TAU, 40, Color(DRAW_GOLD, 0.35 + 0.5 * (1.0 - k)), 5.0)
+		# puck held above the ice: shadow on the dot, puck lifted toward the camera
+		var lift := 30.0 if not setting else 30.0 * k + 6.0
+		draw_circle(Vector2(2, 2), Sim.PUCK_R * (0.7 + 0.3 * (1.0 - lift / 36.0)), Color(0, 0, 0, 0.22))
+		var pp := Vector2(0, -lift)
+		draw_circle(pp, Sim.PUCK_R * 1.15, Color("111111"))
+		draw_circle(pp + Vector2(-2.5, -2.5), Sim.PUCK_R * 0.35, Color(1, 1, 1, 0.85))
+		return true
+	if sim.draw_t > 0.0:
+		var k: float = 1.0 - sim.draw_t / maxf(0.01, sim.draw_window)
+		draw_arc(Vector2.ZERO, 16.0 + 40.0 * k, 0, TAU, 40, Color(1, 1, 1, 0.8 * (1.0 - k)), 4.0)
+	return false
+
 # ---------------- HUD ----------------
 
 ## Push the current match state into the HUD (it ignores unchanged values).
@@ -790,9 +859,14 @@ func _update_hud() -> void:
 	hud.set_in_play(not sim.match_over)
 	hud.set_hint("" if overlays.has_screen() else _context_hint())
 	if sim.phase == Sim.Phase.FACEOFF_WAIT and not sim.match_over and not overlays.has_screen():
-		hud.show_countdown(maxi(1, ceili(sim.phase_t)))
+		var setting: bool = sim.phase_t <= Sim.FACEOFF_SET
+		hud.show_faceoff("SET" if setting else "FACEOFF", DRAW_GOLD if setting else Palette.TEXT, setting)
 	else:
-		hud.hide_countdown()
+		hud.hide_faceoff()
+
+func _set_draw_msg(txt: String, t: float) -> void:
+	_draw_msg = txt
+	_draw_msg_t = t
 
 ## What the two main buttons do right now, in the active device's words.
 func _context_hint() -> String:
@@ -807,6 +881,10 @@ func _context_hint() -> String:
 	var k_pass := "B" if pad else ("PASS" if touch else "E")
 	var k_check := "X" if pad else ("CHECK" if touch else "SPACE")
 	var k_switch := "Y" if pad else ("SWITCH" if touch else "E")
+	if _draw_msg_t > 0.0:
+		return _draw_msg
+	if sim.phase == Sim.Phase.FACEOFF_WAIT and _draws_won < 2:
+		return "Tap %s the moment the puck drops to win the draw" % k_shoot
 	var p: Sim.Player = sim.players[me]
 	var mate := sim.teammate_of(p)
 	if sim.puck.carrier == me:

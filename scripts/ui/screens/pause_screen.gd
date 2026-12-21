@@ -34,6 +34,6 @@ func _confirm_restart() -> void:
 	d.confirmed.connect(func(): restart.emit())
 
 func _confirm_quit() -> void:
-	var body := "Your opponent wins by forfeit." if online else "This match will be lost."
+	var body := "You leave the room and your match ends." if online else "This match will be lost."
 	var d: UiScreen = stack.push(CONFIRM, {"title": "LEAVE MATCH?" if online else "QUIT TO MENU?", "body": body, "confirm": "LEAVE" if online else "QUIT"})
 	d.confirmed.connect(func(): quit.emit())

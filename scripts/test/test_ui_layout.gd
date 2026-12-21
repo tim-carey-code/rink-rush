@@ -34,8 +34,7 @@ func _run() -> void:
 	var prompts = menu.find_child("Prompts", true, false)
 	_check(stack != null and stack.top() != null, "menu shows the title screen")
 	for size in SIZES:
-		root.content_scale_size = size
-		await _frames(3)
+		await _resize(size)
 		var tag := "@%dx%d" % [size.x, size.y]
 		_check_screen(stack.top(), prompts, "title " + tag)
 		for path in MENU_SCREENS:
@@ -44,7 +43,7 @@ func _run() -> void:
 			_check_screen(stack.top(), prompts, path.get_file().get_basename() + " " + tag)
 			stack.pop()
 			await _frames(2)
-	root.content_scale_size = Vector2i(1280, 720)
+	await _resize(SIZES[0])
 	# back from a sub screen returns focus to the button that opened it
 	var title = stack.top()
 	var play_btn: Control = title.get_node("%Play")
@@ -65,8 +64,7 @@ func _run() -> void:
 	await _frames(5)
 	_check(mv.hud != null and mv.overlays != null, "match HUD and overlay stack exist")
 	for size in SIZES:
-		root.content_scale_size = size
-		await _frames(3)
+		await _resize(size)
 		var vr: Rect2 = root.get_visible_rect()
 		var top: Control = mv.hud.get_node("%Top")
 		_check(_inside(top.get_global_rect(), vr), "scorebug on screen @%dx%d" % [size.x, size.y])
@@ -87,12 +85,11 @@ func _run() -> void:
 		mv.hud.show_goal(0, "YOU SCORE")
 		await _frames(30)
 		var plate: Control = mv.hud.get_node("%BannerPlate")
-		var circle_top: float = mv.position.y - 90.0 * mv.scale.y
+		var circle_top: float = mv.position.y - 105.0 * mv.scale.y
 		_check(plate.get_global_rect().end.y < circle_top and _inside(plate.get_global_rect(), vr),
 			"GOAL banner above centre ice @%dx%d" % [size.x, size.y])
 		mv.hud.clear_messages()
-	root.content_scale_size = Vector2i(1280, 720)
-	await _frames(2)
+	await _resize(SIZES[0])
 	# ---- banner priorities, scorer line, penalty chips, notice lane ----
 	var hud = mv.hud
 	mv.set_physics_process(false)
@@ -163,6 +160,8 @@ func _run() -> void:
 	mv.queue_free()
 	await _frames(2)
 
+	await _match_regressions()
+
 	# ---- attract mode (menu backdrop) ----
 	var am = (load("res://scenes/match.tscn") as PackedScene).instantiate()
 	am.attract = true
@@ -219,6 +218,95 @@ func _run() -> void:
 
 	print("ui layout: %d checks, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)
+
+## Resize the window the way a player would, and prove the UI really got it.
+## Paths that only show up through the real tick loop and net signals.
+func _match_regressions() -> void:
+	set_meta("match_mode", "local")
+	var mv = (load("res://scenes/match.tscn") as PackedScene).instantiate()
+	root.add_child(mv)
+	await _frames(5)
+	var SimS = load("res://scripts/sim/sim.gd")
+	# each sim event is handled once, though physics runs faster than the sim
+	mv.sim.phase = SimS.Phase.PLAY
+	var pen = SimS.Penalty.new()
+	pen.team = 0
+	pen.slot = 1
+	pen.time_left = 0.01
+	mv.sim.penalties.append(pen)
+	mv.sim.players[1].in_box = true
+	for i in 8:
+		await physics_frame
+	await process_frame
+	_check(mv.hud.notice_text() == "BACK TO FULL STRENGTH" and mv.hud._lane_queue.is_empty(),
+		"tick events are handled exactly once")
+
+	# faceoff timing cue
+	mv.set_physics_process(false)
+	mv.hud.clear_messages()
+	mv.sim.phase = SimS.Phase.FACEOFF_WAIT
+	mv.sim.phase_t = SimS.FACEOFF_WAIT
+	await _frames(2)
+	_check(mv.hud.banner_text() == "FACEOFF", "faceoff plate during the lineup")
+	mv.sim.phase_t = SimS.FACEOFF_SET * 0.5
+	await _frames(2)
+	_check(mv.hud.banner_text() == "SET", "plate says SET before the drop")
+	mv._handle_event({"kind": "draw_early", "team": 0, "slot": 0})
+	await _frames(2)
+	_check(mv.hud.get_node("%HintText").text.begins_with("Too early"), "early draw is explained")
+	mv.sim.phase = SimS.Phase.PLAY
+	await _frames(2)
+
+	# a status plate keeps its priority when messages are cleared
+	mv.hud.show_status("CONNECTING…", "")
+	mv.hud.clear_messages()
+	mv.hud.show_banner("WHISTLE", Color.WHITE, 1.0, mv.hud.PRI_WHISTLE)
+	_check(mv.hud.banner_text() == "CONNECTING…", "clear_messages keeps the status plate")
+	mv.hud.clear_status()
+
+	# online: menu neutralises input, and a new match resets the view
+	var net = load("res://scripts/net/net.gd").new()
+	mv.setup_online(net, 0)
+	mv.set_physics_process(true)
+	Input.action_press("move_right")
+	Input.action_press("shoot")
+	await physics_frame
+	await physics_frame
+	_check(net.latest_intent.mx > 0.5 and net.latest_intent.sh, "online input reaches the server")
+	mv._open_pause()
+	await physics_frame
+	await physics_frame
+	_check(net.latest_intent.mx == 0.0 and not net.latest_intent.sh, "online menu sends neutral input")
+	mv._close_pause()
+	Input.action_release("move_right")
+	Input.action_release("shoot")
+	await _frames(3)
+
+	mv._show_results(0)
+	net.s2c_event({"kind": "restart"})
+	await _frames(3)
+	_check(mv._results == null and not mv.overlays.has_screen(), "online rematch dismisses the results")
+	net.s2c_event({"kind": "opponent_left"})
+	_check(mv.hud.status_active(), "waiting plate when the opponent leaves")
+	net.s2c_event({"kind": "start"})
+	_check(not mv.hud.status_active(), "waiting plate clears for the new opponent")
+	mv.queue_free()
+	net.free()
+	await _frames(2)
+
+	# server: a replacement takes whichever team is free
+	var srv = load("res://scripts/net/net.gd").new()
+	_check(srv._free_team({"teams": {5: 1}}) == 0 and srv._free_team({"teams": {5: 0}}) == 1,
+		"replacement player joins the free team")
+	srv.free()
+
+func _resize(size: Vector2i) -> void:
+	root.size = size
+	root.content_scale_size = Vector2i(1280, 720)
+	await _frames(3)
+	var got: Vector2 = root.get_visible_rect().size
+	var k := minf(size.x / 1280.0, size.y / 720.0)
+	_check((got - Vector2(size) / k).length() < 2.0, "viewport follows the window @%dx%d (got %s)" % [size.x, size.y, got])
 
 func _check(ok: bool, what: String) -> void:
 	checks += 1

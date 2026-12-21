@@ -41,6 +41,9 @@ const CHECK_COOLDOWN := 0.9
 const CHECK_STUN := 0.55
 const CHECK_HOMING_R := 230.0    # a check lunges at an opponent within this range
 const CARRIER_HIT_STUN := 0.6    # stun on a puck carrier who gets checked
+const STRIP_BASE := 0.6          # chance a body check knocks the puck loose...
+const STRIP_CLOSING := 1400.0    # ...plus closing speed / this (head-on hits strip more)
+const STRIP_MAX := 0.8
 # ---- Puck tuning ----
 const PUCK_R := 9.0
 const PUCK_FRICTION := 230.0
@@ -56,16 +59,31 @@ const SHOT_MAX := 1080.0
 const CHARGE_TIME := 0.6
 const SHOOTER_NO_REGRAB := 0.38
 const POKE_REACH := 16.0         # stick reach past the puck for a poke check
+const POKE_RATE := 3.0           # scales the per-tick poke chance (was 6: pokes felt constant)
+const POKE_GRACE := 0.4          # seconds after a pickup before a poke can land
 const PASS_MIN := 520.0
 const PASS_MAX := 900.0
 const AIM_ASSIST_DEG := 40.0     # shots this close to the net get pulled on target
 const GOALIE_REACH := 24.0       # glove/pad reach beyond the goalie's body
+const SAVE_BASE := 0.75          # save chance for a puck just off the goalie's body...
+const SAVE_EDGE_DROP := 0.5     # ...falling this much at the very tip of the glove/pad
+const SAVE_MOVING_DROP := 0.001  # a goalie still sliding across is easier to beat (per px/s)
+const GOALIE_ACCEL := 2000.0     # quick lateral pushes in the crease
+const GOALIE_MAX := 330.0
 
 # ---- Rules ----
+## Online contract. Bump when the snapshot or predicted movement changes, so a
+## mismatched client and server refuse to mix instead of silently mispredicting.
+const SNAPSHOT_VERSION := 2
 const PERIOD_LEN := 60.0
 const PERIODS := 3
 const OT_LEN := 120.0
-const FACEOFF_WAIT := 1.1
+const FACEOFF_WAIT := 1.6         # players line up, then the ref holds the puck over the dot
+const FACEOFF_SET := 0.6          # last part of the wait: pressing SHOOT now is too early
+const DRAW_WINDOW := 0.6          # after the drop, first center to press SHOOT wins the draw
+const BOT_DRAW_MIN := 0.20        # bot reaction time to the drop (seconds); humans are ~0.2-0.3
+const BOT_DRAW_MAX := 0.45
+const DRAW_LOSER_STUN := 0.35    # the beaten center can't move or grab the puck for a moment
 const GOAL_CELEB := 2.4
 const PENALTY_STOP := 1.8
 const PERIOD_BREAK := 2.2
@@ -94,6 +112,8 @@ class Player:
 	var box_t := 0.0
 	var ai_hold_shoot := 0.0  # internal AI windup timer
 	var pushing := false      # stick pressed: skates digging in (stride anim)
+	var poss_t := 0.0      # seconds this player has carried the puck
+	var ai_check_wait := 0.0  # bots pause between check attempts
 	var prev_sh := false
 	var prev_ps := false
 	var prev_ck := false
@@ -140,6 +160,14 @@ var active := [-1, -1]      # per team: slot of the human/AI-controlled skater
 # teammate stays at full strength so the game still feels like hockey.
 var bot_skill := [1.0, 1.0]
 var events: Array[Dictionary] = []   # consumed by caller each tick
+# Faceoff draw. Hosts set auto_draw[team] = false for a team a human controls;
+# bot teams react after a random delay instead of reading SHOOT.
+var auto_draw := [true, true]
+var draw_t := 0.0                  # time left in the draw window (0 = no draw on)
+var draw_window := DRAW_WINDOW     # hosts widen this online to absorb ping
+var draw_slots := [-1, -1]         # the two centers taking the draw
+var draw_early := [false, false]   # jumped the drop: can't win this draw
+var _draw_react := [INF, INF]
 
 func _init() -> void:
 	rng.randomize()
@@ -185,6 +213,18 @@ func own_net(team: int) -> Vector2:
 func goalie_of(team: int) -> Player:
 	return players[4 + team]
 
+## Where a goalie looks: at the puck, but never back into their own net. With the
+## puck behind the goal line they look along the line toward it.
+func goalie_look(g: Player) -> Vector2:
+	var out := Vector2.RIGHT if g.team == 0 else Vector2.LEFT
+	var to := puck.pos - g.pos
+	if to.length() < 1.0:
+		return out
+	var d := to.normalized()
+	if d.dot(out) < 0.15:
+		d = (out * 0.15 + Vector2(0.0, signf(to.y) if to.y != 0.0 else 1.0)).normalized()
+	return d
+
 ## Hand the human/active control of a team to another skater. Button history moves
 ## with it so a key that is still held doesn't fire again on the new skater.
 func set_active(team: int, slot: int) -> void:
@@ -222,7 +262,7 @@ func setup_faceoff(first: bool) -> void:
 		Vector2(70, 0), Vector2(260, -170),
 	]
 	for p in players:
-		p.stun = 0.0; p.check_t = 0.0; p.charge = 0.0; p.shooting = false; p.ai_hold_shoot = 0.0
+		p.stun = 0.0; p.check_t = 0.0; p.charge = 0.0; p.shooting = false; p.ai_hold_shoot = 0.0; p.ai_check_wait = 0.0
 		if p.is_goalie:
 			p.pos = own_net(p.team) * 0.93
 			p.vel = Vector2.ZERO
@@ -247,6 +287,9 @@ func setup_faceoff(first: bool) -> void:
 		var want := c.slot if not c.in_box else _fallback_skater(t).slot
 		if active[t] != want:
 			set_active(t, want)
+		draw_slots[t] = want
+	draw_early = [false, false]
+	draw_t = 0.0
 
 func box_pos(team: int) -> Vector2:
 	# Off the ice (the HUD shows who is serving and for how long).
@@ -279,6 +322,7 @@ func score_goal(team: int, scorer_slot: int) -> void:
 		events.append({"kind": "match_over", "winner": team})
 
 func _end_period() -> void:
+	draw_t = 0.0
 	if period >= PERIODS:
 		if score[0] == score[1]:
 			overtime = true
@@ -329,6 +373,7 @@ func call_penalty(team: int, p: Player, reason := "interference", victim := -1) 
 	whistle_stop()
 
 func whistle_stop() -> void:
+	draw_t = 0.0
 	if phase == Phase.PLAY:
 		phase = Phase.PENALTY_STOP
 		phase_t = PENALTY_STOP
@@ -346,6 +391,8 @@ func step(dt: float, inputs: Array) -> void:
 		Phase.FACEOFF_WAIT, Phase.GOAL_CELEB, Phase.PENALTY_STOP, Phase.PERIOD_BREAK:
 			phase_t -= dt
 			_update_boxes(dt)
+			if phase == Phase.FACEOFF_WAIT and phase_t <= FACEOFF_SET:
+				_check_early_draw(inputs)
 			# Keep button history fresh so a key held through a stoppage doesn't
 			# fire the instant play resumes.
 			for i in players.size():
@@ -353,8 +400,14 @@ func step(dt: float, inputs: Array) -> void:
 			if phase == Phase.FACEOFF_WAIT and phase_t <= 0.0:
 				phase = Phase.PLAY
 				play_t = 0.0
-				# The drop bounces a little to one side, so the draw isn't a pure reaction race.
-				puck.vel = Vector2(0, rng.randf_range(-1.0, 1.0)).normalized() * 90.0
+				puck.pos = Vector2.ZERO
+				puck.vel = Vector2.ZERO
+				draw_t = draw_window
+				for t in 2:
+					# Weaker bots (rookie mode) react more slowly to the drop.
+					var skill := clampf(bot_skill[t], 0.4, 1.0)
+					_draw_react[t] = minf(rng.randf_range(BOT_DRAW_MIN, BOT_DRAW_MAX) / skill, draw_window - 0.05) \
+						if auto_draw[t] else INF
 				events.append({"kind": "drop"})
 			elif phase == Phase.GOAL_CELEB and phase_t <= 0.0:
 				begin_faceoff()
@@ -369,6 +422,88 @@ func step(dt: float, inputs: Array) -> void:
 			_play_step(dt, inputs)
 		Phase.GAME_OVER:
 			pass
+
+# ================= Faceoff draw =================
+# The ref holds the puck over the dot ("SET"), then drops it. The first center
+# to press SHOOT after the drop wins the draw and takes the puck; the other
+# center is beaten for a moment. Pressing during SET is too early and forfeits that draw. If nobody
+# reacts in time the puck squirts loose to one side.
+
+func _check_early_draw(inputs: Array) -> void:
+	for t in 2:
+		var s: int = draw_slots[t]
+		if auto_draw[t] or s < 0 or draw_early[t]:
+			continue
+		var inp: Dictionary = inputs[s] if s < inputs.size() else {}
+		if inp.get("sh", false) and not players[s].prev_sh:
+			draw_early[t] = true
+			events.append({"kind": "draw_early", "team": t, "slot": s})
+
+## Resolves the draw and returns the inputs with the two centers held still.
+var _draw_held := {}
+func _draw_tick(dt: float, inputs: Array) -> Array:
+	var elapsed := draw_window - draw_t
+	draw_t = maxf(0.0, draw_t - dt)
+	puck.pos = Vector2.ZERO
+	puck.vel = Vector2.ZERO
+	puck.carrier = -1
+	var win := -1
+	var best := INF
+	for t in 2:
+		var s: int = draw_slots[t]
+		# A center knocked down by a check during the window can't take the draw.
+		if s < 0 or players[s].in_box or players[s].stun > 0.0 or draw_early[t]:
+			continue
+		var when := INF
+		if auto_draw[t]:
+			if _draw_react[t] <= elapsed + dt:
+				when = _draw_react[t]
+		else:
+			var inp: Dictionary = inputs[s] if s < inputs.size() else {}
+			if inp.get("sh", false) and not players[s].prev_sh:
+				when = elapsed + dt * 0.5   # pressed somewhere inside this tick
+		# Same-tick presses (two humans online) are a coin flip, not a team-0 win.
+		if when < best or (when == best and when < INF and rng.randf() < 0.5):
+			best = when
+			win = t
+	var out := inputs.duplicate()
+	_draw_held.clear()
+	for t in 2:
+		var s: int = draw_slots[t]
+		if s < 0 or s >= out.size():
+			continue
+		_draw_held[s] = out[s]
+		out[s] = {}
+	if win >= 0:
+		draw_t = 0.0
+		_win_draw(win)
+	elif draw_t <= 0.0:
+		# Nobody took it: the puck bounces off a stick blade to one side.
+		puck.vel = Vector2(rng.randf_range(-0.4, 0.4), 1.0 if rng.randf() < 0.5 else -1.0).normalized() * 110.0
+		events.append({"kind": "draw_loose"})
+	return out
+
+## Keep the real button state for the held centers so a SHOOT press used for
+## the draw doesn't also fire a check or a windup on the next tick.
+func _after_draw_inputs(_inputs: Array) -> void:
+	for s in _draw_held:
+		_remember_buttons(players[s], _draw_held[s])
+	_draw_held.clear()
+
+func _win_draw(team: int) -> void:
+	# The winner pulls the puck onto their stick; the loser is beaten for a beat.
+	var c := players[draw_slots[team]]
+	var loser_slot: int = draw_slots[1 - team]
+	puck.carrier = c.slot
+	puck.vel = Vector2.ZERO
+	puck.pass_target = -1
+	puck.last_team = team
+	if active[team] != c.slot:
+		set_active(team, c.slot)
+	if loser_slot >= 0:
+		players[loser_slot].stun = maxf(players[loser_slot].stun, DRAW_LOSER_STUN)
+	events.append({"kind": "draw_won", "team": team, "slot": c.slot})
+	events.append({"kind": "possession", "slot": c.slot, "turnover": false})
 
 func _remember_buttons(p: Player, inp: Dictionary) -> void:
 	p.prev_sh = inp.get("sh", false)
@@ -409,8 +544,11 @@ func _play_step(dt: float, inputs: Array) -> void:
 		_end_period()
 		return
 
+	if draw_t > 0.0:
+		inputs = _draw_tick(dt, inputs)
 	for i in players.size():
 		_player_tick(players[i], inputs[i] if i < inputs.size() else {}, dt)
+	_after_draw_inputs(inputs)
 	_collisions(dt)
 	_puck_tick(dt)
 	_update_boxes(dt)
@@ -421,6 +559,7 @@ func _player_tick(p: Player, inp: Dictionary, dt: float) -> void:
 	p.stun = maxf(0.0, p.stun - dt)
 	p.check_cd = maxf(0.0, p.check_cd - dt)
 	p.shield = maxf(0.0, p.shield - dt)
+	p.poss_t = p.poss_t + dt if puck.carrier == p.slot else 0.0
 	var sh: bool = inp.get("sh", false)
 	var ps: bool = inp.get("ps", false)
 	var ck: bool = inp.get("ck", false)
@@ -496,8 +635,8 @@ func step_move(p: Player, move: Vector2, dt: float, aim := Vector2.ZERO) -> void
 	if puck.carrier == p.slot:
 		vmax = CARRY_MAX
 	if p.is_goalie:
-		accel = 950.0
-		vmax = 260.0
+		accel = GOALIE_ACCEL
+		vmax = GOALIE_MAX
 	if p.check_t > 0.0:
 		# The burst drives along the check direction regardless of stick input.
 		p.vel = p.vel.move_toward(p.check_dir * CHECK_SPEED, CHECK_ACCEL * dt)
@@ -521,7 +660,10 @@ func step_move(p: Player, move: Vector2, dt: float, aim := Vector2.ZERO) -> void
 		p.vel = p.vel.limit_length(vmax)
 		p.vel -= p.vel * minf(ROLL_FRICTION / vmax, 1.0) * dt
 	p.check_t = maxf(0.0, p.check_t - dt)
-	if p.shooting:
+	if p.is_goalie:
+		# Goalies always square up to the puck, even while sliding post to post.
+		p.facing = p.facing.slerp(goalie_look(p), minf(1.0, 16.0 * dt)).normalized()
+	elif p.shooting:
 		if aim.length() > 0.1:
 			p.facing = p.facing.slerp(aim.normalized(), minf(1.0, 14.0 * dt)).normalized()
 	elif p.vel.length() > 30.0:
@@ -589,15 +731,36 @@ func _shot_assist(p: Player, dir: Vector2) -> Vector2:
 	if ang > AIM_ASSIST_DEG:
 		return dir
 	var g := goalie_of(1 - p.team)
-	# Aim at the post farther from where the goalie stands, inset from the post.
-	var side := -1.0 if g.pos.y > 0.0 else 1.0
-	if absf(g.pos.y) < 6.0:
+	# Aim at the bigger hole the goalie leaves, as the shooter sees it: the angle
+	# between each post and the edge of the goalie's body.
+	var base := to_net.angle()
+	var gx := signf(net.x) * GOAL_LINE_X
+	var a_lo := wrapf((Vector2(gx, -GOAL_MOUTH_HALF + PUCK_R + 2.0) - p.pos).angle() - base, -PI, PI)
+	var a_hi := wrapf((Vector2(gx, GOAL_MOUTH_HALF - PUCK_R - 2.0) - p.pos).angle() - base, -PI, PI)
+	if a_lo > a_hi:
+		var tmp := a_lo
+		a_lo = a_hi
+		a_hi = tmp
+	var to_g := g.pos - p.pos
+	var g_ang := wrapf(to_g.angle() - base, -PI, PI)
+	var g_half := asin(clampf((GOALIE_R + PUCK_R) / maxf(to_g.length(), 1.0), 0.0, 1.0))
+	# Clamp to the mouth: a goalie way off to one side leaves the whole net open.
+	var span := a_hi - a_lo
+	var gap_lo := clampf((g_ang - g_half) - a_lo, 0.0, span)
+	var gap_hi := clampf(a_hi - (g_ang + g_half), 0.0, span)
+	var aim_ang: float
+	if absf(gap_lo - gap_hi) < 0.01:
 		# Goalie square: use the side the shooter's stick points to.
-		side = signf(dir.y) if absf(dir.y) > 0.05 else (1.0 if p.slot % 2 == 0 else -1.0)
+		var stick := signf(dir.angle_to(to_net)) if absf(dir.angle_to(to_net)) > 0.02 else (1.0 if p.slot % 2 == 0 else -1.0)
+		aim_ang = a_hi - gap_hi * 0.3 if stick < 0.0 else a_lo + gap_lo * 0.3
+	elif gap_hi > gap_lo:
+		aim_ang = a_hi - gap_hi * 0.3
+	else:
+		aim_ang = a_lo + gap_lo * 0.3
 	# Harder, longer shots are less accurate: they can miss the net or find the goalie.
 	var err := (8.0 + to_net.length() * 0.035) * (0.6 + p.charge * 0.6)
-	var target := Vector2(net.x, side * (GOAL_MOUTH_HALF - 20.0) + rng.randf_range(-err, err))
-	return (target - p.pos).normalized()
+	aim_ang += rng.randf_range(-err, err) / to_net.length()
+	return Vector2.from_angle(base + aim_ang)
 
 ## pass_dir: if non-zero, pass toward the teammate only if they're roughly that way;
 ## otherwise the pass is a "chip" in that direction (lets you dump or rim the puck).
@@ -711,6 +874,16 @@ func _body_check(checker: Player, victim: Player) -> void:
 		return
 	var push := (victim.pos - checker.pos).normalized()
 	if puck.carrier == victim.slot:
+		# A carrier skating away from the hit, or who just got the puck, can ride it
+		# out: knocked off line, but still has the puck.
+		var closing := (checker.vel - victim.vel).dot(push)
+		var strip := clampf(STRIP_BASE + closing / STRIP_CLOSING, STRIP_BASE, STRIP_MAX)
+		if rng.randf() > strip:
+			victim.vel = victim.vel * 0.5 + push * 160.0
+			victim.shooting = false
+			victim.charge = 0.0
+			events.append({"kind": "hit", "slot": checker.slot, "victim": victim.slot, "carrier": true, "kept": true})
+			return
 		# Clean hit on the puck carrier: puck pops loose, carrier is rattled.
 		victim.stun = CARRIER_HIT_STUN
 		victim.vel = push * 360.0
@@ -826,6 +999,9 @@ func _puck_tick(dt: float) -> void:
 func _stick_checks(c: Player) -> void:
 	if c.is_goalie:
 		return
+	# A carrier who just picked the puck up gets a moment before sticks find it.
+	if c.poss_t < POKE_GRACE:
+		return
 	for o in players:
 		if o.team == c.team or o.is_goalie or o.in_box or o.stun > 0.0:
 			continue
@@ -839,7 +1015,7 @@ func _stick_checks(c: Player) -> void:
 		var chance := clampf(0.1 + closing / 900.0, 0.08, 0.7)
 		if c.shooting or c.vel.length() < 120.0:
 			chance += 0.15
-		chance *= TICK * 6.0
+		chance *= TICK * POKE_RATE
 		if rng.randf() < chance:
 			release_puck((o.pos - c.pos).normalized().rotated(rng.randf_range(-0.6, 0.6)) * -180.0 + o.vel * 0.3)
 			c.shooting = false
@@ -863,10 +1039,20 @@ func _goalie_saves() -> void:
 		var toward := puck.vel.dot(own_net(t) - puck.pos) > 0.0
 		if not toward and d > body:
 			continue
-		var in_body := d <= body
+		# How close the puck's path passes to the goalie's middle: a shot straight at the
+		# chest is easy, one that just reaches the glove or pad is a coin flip.
+		var miss := d
+		# Only a puck still coming at the goalie can hit the body: one already past the
+		# goalie and heading into the net is not a body save.
+		if spd > 1.0 and toward and (g.pos - puck.pos).dot(puck.vel) > 0.0:
+			miss = minf(d, absf((g.pos - puck.pos).cross(puck.vel / spd)))
+		var in_body := d <= body or miss <= body - PUCK_R
 		# Body = always a save. Glove/pad reach: softer shots are easy, rockets get through.
-		# Quick shots from in close beat the goalie more often than long, soft ones.
-		var save_p := 1.0 if in_body else clampf(0.6 + puck.flight_t * 0.8 - (spd - 600.0) / 2400.0, 0.5, 0.95)
+		# Quick shots from in close, and shots after a cross-ice pass while the goalie is
+		# still sliding, beat the goalie more often than long, soft ones at a set goalie.
+		var frac := clampf((miss - (body - PUCK_R)) / (GOALIE_REACH + PUCK_R), 0.0, 1.0)
+		# Floor of 0.25: even a rocket at the very tip of the glove is stopped one time in four.
+		var save_p := 1.0 if in_body else clampf(SAVE_BASE - frac * SAVE_EDGE_DROP + puck.flight_t * 0.5 - (spd - 600.0) / 2400.0 - g.vel.length() * SAVE_MOVING_DROP, 0.25, 0.97)
 		if rng.randf() > save_p:
 			puck.save_cd = 0.15
 			continue
@@ -954,6 +1140,8 @@ func _check_goal() -> void:
 		score_goal(1, puck.carrier if puck.carrier >= 0 else puck.last_shooter)
 
 func _pickup() -> void:
+	if draw_t > 0.0:
+		return
 	var best := -1
 	var best_score := INF
 	for p in players:

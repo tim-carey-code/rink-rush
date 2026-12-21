@@ -51,15 +51,17 @@ func save() -> void:
 ## Sets one option, applies it, saves, and notifies listeners.
 func set_value(key: String, value: Variant) -> void:
 	set(key, value)
-	apply()
+	# Only touch the window when asked to, so a volume change cannot drop a
+	# player out of fullscreen they entered through the OS.
+	apply(key == "fullscreen")
 	save()
 	changed.emit(key)
 
-func apply() -> void:
+func apply(window := true) -> void:
 	_set_bus("Master", master_volume)
 	_set_bus("SFX", sfx_volume)
 	_set_bus("UI", ui_volume)
-	if DisplayServer.get_name() != "headless" and not OS.has_feature("web"):
+	if window and DisplayServer.get_name() != "headless" and not OS.has_feature("web"):
 		var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fullscreen else DisplayServer.WINDOW_MODE_WINDOWED
 		if DisplayServer.window_get_mode() != want and not (not fullscreen and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_MAXIMIZED):
 			DisplayServer.window_set_mode(want)

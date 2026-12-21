@@ -15,8 +15,10 @@ echo "== Import"
 
 echo "== Tests"
 fail=0
-for t in sim_test input_test test_ui_layout; do
-  if "$GODOT" --headless --path . -s "scripts/test/$t.gd" > ".cache/$t.log" 2>&1; then
+for t in sim_test input_test predict_test faceoff_test test_ui_layout; do
+  # Script errors don't change Godot's exit code, so scan the log as well.
+  if "$GODOT" --headless --path . -s "scripts/test/$t.gd" > ".cache/$t.log" 2>&1 \
+      && ! grep -q "SCRIPT ERROR" ".cache/$t.log"; then
     echo "  PASS $t"
   else
     echo "  FAIL $t"; cat ".cache/$t.log"; fail=1

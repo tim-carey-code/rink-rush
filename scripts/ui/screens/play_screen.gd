@@ -1,5 +1,6 @@
 extends UiScreen
-## Play vs bots: pick Rookie or Pro, then start.
+## Play vs bots. The Rookie/Pro picker is hidden while SimAI.ROOKIE_SKILL is 1.0
+## (see the rookie balance section in docs/RUNBOOK.md).
 
 const BLURB := {
 	true: "Slower bots that give you time to learn passing, shooting and checking.",

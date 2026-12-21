@@ -42,8 +42,8 @@ they do right now.
 
 - You always control whoever on your team has the puck. When the other team steals it,
   control jumps to your skater who is closer to the puck.
-- **Rookie mode** (on by default, checkbox in the menu) softens the opponent bots so a
-  first-time player has a winnable match. Turn it off for full-strength AI.
+- Bots play at one strength. Rookie mode is switched off (and hidden) until it is
+  tuned again; see `docs/RUNBOOK.md`.
 - Every button fires once per press. Holding Space while a pass arrives near the net
   sets up a one-timer: release to shoot.
 - Shots aimed roughly at the net are pulled toward the side the goalie is leaving open.
@@ -52,7 +52,8 @@ they do right now.
 ## Match rules (arcade)
 
 - 3 periods × 60 s, clock stops during stoppages.
-- Goals reset to a center faceoff with a short "READY..." count.
+- Goals reset to a center faceoff. After "SET" the puck drops: press shoot or pass
+  first to win the draw. Pressing before the drop loses your window.
 - **Body checks:** hitting the puck carrier is always legal and knocks the puck loose.
   Skating hard into the carrier's stick side can also poke it away.
 - **Interference** is the only penalty: body-checking an opponent who is *nowhere near

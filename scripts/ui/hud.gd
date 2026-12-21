@@ -33,6 +33,7 @@ var _queue: Array = []        # [{text, col, dur, pri, age}]
 var _lane_t := 0.0
 var _lane_queue: Array = []   # [[text, dur]]
 var _status := false
+var _faceoff := false          # the banner plate is showing the faceoff cue
 var _chips := {}              # slot -> PenaltyChip
 var _banner_scale := 1.0
 var _hint := "~"
@@ -158,6 +159,7 @@ func _present(text: String, col: Color, duration: float, pri: int, sub: String, 
 	%BannerStripe.color = stripe
 	%BannerStripe.custom_minimum_size.y = maxf(4.0, 6.0 * _banner_scale)
 	%BannerPlate.visible = true
+	_faceoff = false
 	_banner_t = duration
 	_banner_pri = pri
 	_banner_age = 0.0
@@ -211,7 +213,7 @@ func status_active() -> bool:
 	return _status
 
 func banner_text() -> String:
-	return %BannerText.text if %BannerPlate.visible and (_banner_t > 0.0 or _status) else ""
+	return %BannerText.text if %BannerPlate.visible and (_banner_t > 0.0 or _status or _faceoff) else ""
 
 func banner_sub() -> String:
 	return %BannerSub.text if %BannerSub.visible else ""
@@ -223,12 +225,18 @@ func _fit_banner() -> void:
 	var vs := get_viewport_rect().size
 	_banner_scale = clampf(minf(vs.y / 720.0, vs.x / 1280.0), 0.8, 1.5)
 
-## Persistent countdown (READY 3-2-1) that does not animate every second.
-func show_countdown(n: int) -> void:
-	if _banner_t > 0.0 or _status:
+## Faceoff plate (FACEOFF, then SET), held until hide_faceoff(). SET is the
+## timing cue for the draw, so `urgent` cuts through a lower-priority banner.
+func show_faceoff(text: String, col: Color, urgent := false) -> void:
+	if _status or (_banner_t > 0.0 and not (urgent and _banner_pri <= PRI_PLAY)):
 		return
-	%BannerText.text = "READY  %d" % n
-	%BannerText.add_theme_color_override("font_color", Palette.TEXT)
+	_banner_t = 0.0
+	_banner_pri = -1
+	if _banner_tw != null and _banner_tw.is_valid():
+		_banner_tw.kill()
+	_faceoff = true
+	%BannerText.text = text
+	%BannerText.add_theme_color_override("font_color", col)
 	%BannerText.add_theme_font_size_override("font_size", int(46.0 * _banner_scale))
 	%BannerSub.visible = false
 	%BannerStripe.visible = false
@@ -236,8 +244,11 @@ func show_countdown(n: int) -> void:
 	%BannerPlate.modulate.a = 1.0
 	%BannerPlate.scale = Vector2.ONE
 
-func hide_countdown() -> void:
-	if _banner_t <= 0.0 and not _status and %BannerPlate.visible and %BannerText.text.begins_with("READY"):
+func hide_faceoff() -> void:
+	if not _faceoff:
+		return
+	_faceoff = false
+	if _banner_t <= 0.0 and not _status and %BannerPlate.visible:
 		_hide_banner()
 
 func _hide_banner() -> void:
@@ -305,16 +316,17 @@ func set_hint(text: String) -> void:
 
 ## Clear every temporary message (an overlay is opening).
 func clear_messages() -> void:
-	_banner_t = 0.0
 	_notice_t = 0.0
 	_lane_t = 0.0
 	_lane_queue.clear()
 	_queue.clear()
-	_banner_pri = -1
 	%LaneNotice.visible = false
 	%Notice.visible = false
 	if _status:
-		return
+		return   # the status plate keeps its priority until clear_status()
+	_banner_t = 0.0
+	_banner_pri = -1
+	_faceoff = false
 	if _banner_tw != null and _banner_tw.is_valid():
 		_banner_tw.kill()
 	%BannerPlate.visible = false
@@ -323,7 +335,7 @@ func set_in_play(on: bool) -> void:
 	%Top.visible = on
 	%HintBar.visible = on and _hint != ""
 
-func set_touch_enabled(on: bool, online: bool) -> void:
+func set_touch_enabled(on: bool) -> void:
 	%Touch.visible = on
 	%TouchPause.text = "II"
 
