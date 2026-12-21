@@ -1,7 +1,7 @@
-godot 4.8.stable.arch_linux.6b1d9928d  e2f56c3  2026-12-21T03:49:42Z
-    5439  5ce7c83ec21b7a70  build/web/index.html
-  394340  d52957ba1ad84d24  build/web/index.pck
+godot 4.8.stable.arch_linux.6b1d9928d  be1e17c  2026-12-21T04:28:09Z
+    5439  63461cf5ee8b6798  build/web/index.html
+  394516  0eec58124c5c9275  build/web/index.pck
 32012415  ff9a6dd128625680  build/web/index.wasm
-    5774  2cb668426bb7dc72  build/crazygames/index.html
-  394372  e9da0663f7d8a9a4  build/crazygames/index.pck
-76222320  6859bbb151910c79  build/server/rink_rush_server.x86_64
+    5774  df5760f4057f298f  build/crazygames/index.html
+  394548  e9f01fc8121cd4bd  build/crazygames/index.pck
+76222496  9c3bbcc4144045fa  build/server/rink_rush_server.x86_64
