@@ -358,6 +358,7 @@ func test_goalie_ignores_passed_puck() -> void:
 		sim.puck.carrier = -1
 		sim.puck.pos = g.pos + Vector2(-30.0, 20.0)
 		sim.puck.vel = Vector2(-700.0, 0.0)
+		sim.puck.flight_t = 0.2   # a live shot, not the 9 s default that clamps save chance to 0.97
 		sim.puck.save_cd = 0.0
 		sim.events.clear()
 		sim._goalie_saves()

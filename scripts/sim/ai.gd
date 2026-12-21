@@ -11,7 +11,13 @@ const CARRIER_GRACE := 0.5         # no bot hit on someone who just got the puck
 const CHECK_PAUSE_MIN := 0.4       # bots wait this long between check decisions...
 const CHECK_PAUSE_MAX := 0.9
 const CHECK_COMMIT := 0.9          # ...and only commit to some of them (else stick/skate)
-const ROOKIE_SKILL := 0.85          # opponent bot strength in rookie mode. Only softens reaction time, check range, shot patience, aim and goalie anticipation (no per-tick hesitation: that made rookie a walkover). Tuned with playtest_probe newbie, 24 seeded matches: 0.85 W20-L4 GF 5.8 GA 3.3 vs full strength W23-L1 GF 6.9 GA 3.1; 0.75 W21-L3, so below ~0.85 adds little and gets lopsided
+# Opponent bot strength in rookie mode. 1.0 = rookie plays like full strength. Since the
+# goalie rework, full strength is already far easier than master's rookie preset
+# (playtest_probe newbie, 64 seeded matches: PR full 57-7 vs master rookie 22-42), and
+# the skill-scaled bits no longer make bots easier: skipping the goalie's shot read and
+# shooting with more patience both help the bots against close-in human shots. Kept at
+# 1.0 until rookie mode gets new levers.
+const ROOKIE_SKILL := 1.0
 
 var sim: Sim
 var human_slots: Array[int] = []   # slots receiving real input this match
@@ -87,6 +93,7 @@ func _steer(target: Vector2, p: Sim.Player, avoid: bool) -> Dictionary:
 
 func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
 	var sk := _skill(p)
+	p.ai_check_wait = maxf(0.0, p.ai_check_wait - dt)
 	var mate := sim.teammate_of(p)
 	var opp_net := sim.opposite_net(p.team)
 	if sim.puck.carrier != p.slot:
@@ -159,7 +166,6 @@ func _defend(p: Sim.Player, carrier: Sim.Player, inp: Dictionary, dt: float) -> 
 		var lead := carrier.pos + carrier.facing * 55.0
 		_merge(inp, _steer(lead, p, false))
 		var d := p.pos.distance_to(carrier.pos)
-		p.ai_check_wait = maxf(0.0, p.ai_check_wait - dt)
 		# Give a fresh carrier a moment to look up, and don't throw a hit every
 		# time the cooldown ends: a defender picks their moment.
 		if d < CHECK_RANGE * _skill(p) and sim.puck.carrier == carrier.slot and p.check_cd <= 0.0 \
@@ -250,6 +256,9 @@ func goalie_spot(g: Sim.Player) -> Vector2:
 	if puck.carrier < 0 and not shot_on:
 		look += pv * 0.22
 	var rel := look - net
+	if rel.length() < 1.0:
+		# Puck sitting on the goal line dead centre (a goal): stay home.
+		return net + Vector2(out * 16.0, 0.0)
 	var ahead := rel.x * out                 # how far in front of the goal line
 	var target: Vector2
 	if ahead < 0.0 or (ahead < 24.0 and absf(rel.y) > Sim.GOAL_MOUTH_HALF):
