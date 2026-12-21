@@ -4,6 +4,7 @@
 # Usage: tools/release.sh [path/to/godot]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+mkdir -p .cache
 GODOT="${1:-godot}"
 VERSION="$("$GODOT" --version 2>/dev/null | head -1)"
 echo "== Godot: $VERSION"
@@ -14,7 +15,7 @@ echo "== Import"
 
 echo "== Tests"
 fail=0
-for t in sim_test input_test; do
+for t in sim_test input_test test_ui_layout; do
   if "$GODOT" --headless --path . -s "scripts/test/$t.gd" > ".cache/$t.log" 2>&1; then
     echo "  PASS $t"
   else

@@ -1,0 +1,93 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/play_screen.gd" id="1"]
+
+[node name="PlayScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Column/Start")
+
+[node name="Content" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 88
+theme_override_constants/margin_top = 56
+theme_override_constants/margin_right = 64
+theme_override_constants/margin_bottom = 64
+
+[node name="Column" type="VBoxContainer" parent="Content"]
+custom_minimum_size = Vector2(460, 0)
+layout_mode = 2
+size_flags_horizontal = 0
+alignment = 1
+theme_override_constants/separation = 16
+
+[node name="Kicker" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "QUICK MATCH"
+
+[node name="Heading" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "YOU + BOT  VS  2 BOTS"
+
+[node name="DiffLabel" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "DIFFICULTY"
+
+[node name="Difficulty" type="HBoxContainer" parent="Content/Column"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Rookie" type="Button" parent="Content/Column/Difficulty"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SegmentButton"
+toggle_mode = true
+text = "ROOKIE"
+
+[node name="Pro" type="Button" parent="Content/Column/Difficulty"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SegmentButton"
+toggle_mode = true
+text = "PRO"
+
+[node name="Blurb" type="Label" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(460, 56)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "…"
+autowrap_mode = 3
+
+[node name="Start" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+theme_type_variation = &"PrimaryButton"
+theme_override_font_sizes/font_size = 26
+text = "START MATCH"
+
+[node name="Back" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"GhostButton"
+text = "‹  BACK"

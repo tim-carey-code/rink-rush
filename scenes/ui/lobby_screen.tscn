@@ -1,0 +1,93 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/lobby_screen.gd" id="1"]
+
+[node name="LobbyScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Column/Copy")
+
+[node name="Content" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 88
+theme_override_constants/margin_top = 56
+theme_override_constants/margin_right = 64
+theme_override_constants/margin_bottom = 64
+
+[node name="Column" type="VBoxContainer" parent="Content"]
+custom_minimum_size = Vector2(480, 0)
+layout_mode = 2
+size_flags_horizontal = 0
+alignment = 1
+theme_override_constants/separation = 16
+
+[node name="Kicker" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "ROOM OPEN"
+
+[node name="Heading" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "SEND THIS CODE TO A FRIEND"
+
+[node name="CodeBox" type="PanelContainer" parent="Content/Column"]
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"CodeBox"
+
+[node name="Code" type="Label" parent="Content/Column/CodeBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CodeLabel"
+text = "----"
+horizontal_alignment = 1
+
+[node name="Copy" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(240, 56)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"PrimaryButton"
+text = "COPY CODE"
+
+[node name="StatusRow" type="HBoxContainer" parent="Content/Column"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Dot" type="ColorRect" parent="Content/Column/StatusRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(12, 12)
+layout_mode = 2
+size_flags_vertical = 4
+color = Color(0.247, 0.816, 0.541, 1)
+
+[node name="Status" type="Label" parent="Content/Column/StatusRow"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Waiting for an opponent…"
+
+[node name="Hint" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "They choose PLAY ONLINE, type the code and press JOIN ROOM."
+autowrap_mode = 3
+
+[node name="Leave" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"DangerButton"
+text = "LEAVE ROOM"

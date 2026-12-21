@@ -1,0 +1,137 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/results_screen.gd" id="1"]
+
+[node name="ResultsScreen" type="Control"]
+process_mode = 3
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Card/Box/Buttons/Rematch")
+dim_below = true
+handles_back = true
+
+[node name="Content" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Card" type="PanelContainer" parent="Content"]
+custom_minimum_size = Vector2(520, 0)
+layout_mode = 2
+theme_type_variation = &"Card"
+
+[node name="Box" type="VBoxContainer" parent="Content/Card"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Kicker" type="Label" parent="Content/Card/Box"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "FINAL"
+horizontal_alignment = 1
+
+[node name="Title" type="Label" parent="Content/Card/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+theme_override_font_sizes/font_size = 64
+text = "YOU WIN!"
+horizontal_alignment = 1
+
+[node name="Score" type="HBoxContainer" parent="Content/Card/Box"]
+layout_mode = 2
+alignment = 1
+theme_override_constants/separation = 0
+
+[node name="HomeTeam" type="PanelContainer" parent="Content/Card/Box/Score"]
+custom_minimum_size = Vector2(150, 64)
+layout_mode = 2
+theme_type_variation = &"TeamPanelHome"
+
+[node name="HomeName" type="Label" parent="Content/Card/Box/Score/HomeTeam"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TeamLabel"
+text = "YOU"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HomeScore" type="Label" parent="Content/Card/Box/Score"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 0)
+layout_mode = 2
+theme_type_variation = &"ScoreLabel"
+theme_override_font_sizes/font_size = 56
+text = "0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Dash" type="Label" parent="Content/Card/Box/Score"]
+layout_mode = 2
+theme_type_variation = &"ScoreLabel"
+theme_override_colors/font_color = Color(0.42, 0.471, 0.565, 1)
+text = "–"
+vertical_alignment = 1
+
+[node name="AwayScore" type="Label" parent="Content/Card/Box/Score"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(72, 0)
+layout_mode = 2
+theme_type_variation = &"ScoreLabel"
+theme_override_font_sizes/font_size = 56
+text = "0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="AwayTeam" type="PanelContainer" parent="Content/Card/Box/Score"]
+custom_minimum_size = Vector2(150, 64)
+layout_mode = 2
+theme_type_variation = &"TeamPanelAway"
+
+[node name="AwayName" type="Label" parent="Content/Card/Box/Score/AwayTeam"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TeamLabel"
+text = "BOTS"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Status" type="Label" parent="Content/Card/Box"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = ""
+horizontal_alignment = 1
+
+[node name="Gap" type="Control" parent="Content/Card/Box"]
+custom_minimum_size = Vector2(0, 8)
+layout_mode = 2
+
+[node name="Buttons" type="HBoxContainer" parent="Content/Card/Box"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Menu" type="Button" parent="Content/Card/Box/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 60)
+layout_mode = 2
+theme_type_variation = &"SecondaryButton"
+text = "MAIN MENU"
+size_flags_horizontal = 3
+
+[node name="Rematch" type="Button" parent="Content/Card/Box/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 60)
+layout_mode = 2
+theme_type_variation = &"PrimaryButton"
+text = "REMATCH"
+size_flags_horizontal = 3

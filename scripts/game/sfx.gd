@@ -6,13 +6,21 @@ const RATE := 22050
 
 var _streams := {}
 var _players: Array[AudioStreamPlayer] = []
+var _ui_players: Array[AudioStreamPlayer] = []
+var _ui_last := {}
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS   # UI sounds play in pause menus
 	for i in 6:
 		var p := AudioStreamPlayer.new()
-		p.bus = "Master"
+		p.bus = "SFX"
 		add_child(p)
 		_players.append(p)
+	for i in 3:
+		var p := AudioStreamPlayer.new()
+		p.bus = "UI"
+		add_child(p)
+		_ui_players.append(p)
 	_streams["whistle"] = _whistle()
 	_streams["horn"] = _horn()
 	_streams["buzzer"] = _buzzer()
@@ -22,6 +30,26 @@ func _ready() -> void:
 	_streams["drop"] = _drop()
 	_streams["penalty"] = _penalty()
 	_streams["charge"] = _charge()
+	_streams["ui_move"] = _ui_tick(1450.0, 0.035, 0.22)
+	_streams["ui_select"] = _ui_chirp(700.0, 1250.0, 0.09)
+	_streams["ui_back"] = _ui_chirp(900.0, 520.0, 0.08)
+
+## Interface sounds: "move" (focus), "select" (confirm), "back".
+## Rate-limited so a burst of focus changes does not machine-gun.
+func ui(kind: String) -> void:
+	var key := "ui_" + kind
+	if not _streams.has(key):
+		return
+	var now := Time.get_ticks_msec()
+	if now - int(_ui_last.get(key, -1000)) < 45:
+		return
+	_ui_last[key] = now
+	for p in _ui_players:
+		if not p.playing:
+			p.stream = _streams[key]
+			p.volume_db = -8.0
+			p.play()
+			return
 
 func play(name: String, volume_db := 0.0, pitch := 1.0) -> void:
 	if not _streams.has(name):
@@ -157,4 +185,23 @@ func _charge() -> AudioStreamWAV:
 		var t := float(i) / RATE
 		b[i] = sin(TAU * 300.0 * t) * 0.3 * exp(-t * 20.0)
 	_env(b, 0.002, 0.05)
+	return _to_stream(b)
+
+func _ui_tick(freq: float, len: float, amp: float) -> AudioStreamWAV:
+	var b := _buf(len)
+	for i in b.size():
+		var t := float(i) / RATE
+		b[i] = sin(TAU * freq * t) * amp * exp(-t * 90.0)
+	_env(b, 0.001, 0.01)
+	return _to_stream(b)
+
+func _ui_chirp(f0: float, f1: float, len: float) -> AudioStreamWAV:
+	var b := _buf(len)
+	var ph := 0.0
+	for i in b.size():
+		var t := float(i) / RATE
+		var f := lerpf(f0, f1, t / len)
+		ph += TAU * f / RATE
+		b[i] = (sin(ph) * 0.3 + sin(ph * 2.0) * 0.08) * exp(-t * 30.0)
+	_env(b, 0.002, 0.02)
 	return _to_stream(b)

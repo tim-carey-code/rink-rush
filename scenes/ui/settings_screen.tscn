@@ -1,0 +1,235 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/settings_screen.gd" id="1"]
+
+[node name="SettingsScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Column/Scroll/List/MasterRow/Master")
+dim_below = true
+
+[node name="Content" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 88
+theme_override_constants/margin_top = 48
+theme_override_constants/margin_right = 64
+theme_override_constants/margin_bottom = 80
+
+[node name="Column" type="VBoxContainer" parent="Content"]
+custom_minimum_size = Vector2(620, 0)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_override_constants/separation = 12
+
+[node name="Heading" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "SETTINGS"
+
+[node name="Scroll" type="ScrollContainer" parent="Content/Column"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+follow_focus = true
+
+[node name="List" type="VBoxContainer" parent="Content/Column/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 12
+
+[node name="AudioHead" type="Label" parent="Content/Column/Scroll/List"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "SOUND"
+
+[node name="MasterRow" type="HBoxContainer" parent="Content/Column/Scroll/List"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Label" type="Label" parent="Content/Column/Scroll/List/MasterRow"]
+custom_minimum_size = Vector2(200, 0)
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Master volume"
+
+[node name="Master" type="HSlider" parent="Content/Column/Scroll/List/MasterRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+
+[node name="Value" type="Label" parent="Content/Column/Scroll/List/MasterRow"]
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "100%"
+horizontal_alignment = 2
+
+[node name="EffectsRow" type="HBoxContainer" parent="Content/Column/Scroll/List"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Label" type="Label" parent="Content/Column/Scroll/List/EffectsRow"]
+custom_minimum_size = Vector2(200, 0)
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Game sounds"
+
+[node name="Effects" type="HSlider" parent="Content/Column/Scroll/List/EffectsRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+
+[node name="Value" type="Label" parent="Content/Column/Scroll/List/EffectsRow"]
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "100%"
+horizontal_alignment = 2
+
+[node name="InterfaceRow" type="HBoxContainer" parent="Content/Column/Scroll/List"]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="Label" type="Label" parent="Content/Column/Scroll/List/InterfaceRow"]
+custom_minimum_size = Vector2(200, 0)
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Menu sounds"
+
+[node name="Interface" type="HSlider" parent="Content/Column/Scroll/List/InterfaceRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 4
+
+[node name="Value" type="Label" parent="Content/Column/Scroll/List/InterfaceRow"]
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "100%"
+horizontal_alignment = 2
+
+[node name="DisplayHead" type="Label" parent="Content/Column/Scroll/List"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+custom_minimum_size = Vector2(0, 44)
+vertical_alignment = 2
+text = "DISPLAY"
+
+[node name="FullscreenRow" type="HBoxContainer" parent="Content/Column/Scroll/List"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Label" type="Label" parent="Content/Column/Scroll/List/FullscreenRow"]
+custom_minimum_size = Vector2(208, 0)
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Fullscreen"
+
+[node name="FullOn" type="Button" parent="Content/Column/Scroll/List/FullscreenRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 48)
+layout_mode = 2
+theme_type_variation = &"SegmentButton"
+toggle_mode = true
+text = "ON"
+
+[node name="FullOff" type="Button" parent="Content/Column/Scroll/List/FullscreenRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 48)
+layout_mode = 2
+theme_type_variation = &"SegmentButton"
+toggle_mode = true
+text = "OFF"
+
+[node name="ShakeRow" type="HBoxContainer" parent="Content/Column/Scroll/List"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Label" type="Label" parent="Content/Column/Scroll/List/ShakeRow"]
+custom_minimum_size = Vector2(208, 0)
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Screen shake"
+
+[node name="ShakeOn" type="Button" parent="Content/Column/Scroll/List/ShakeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 48)
+layout_mode = 2
+theme_type_variation = &"SegmentButton"
+toggle_mode = true
+text = "ON"
+
+[node name="ShakeOff" type="Button" parent="Content/Column/Scroll/List/ShakeRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(120, 48)
+layout_mode = 2
+theme_type_variation = &"SegmentButton"
+toggle_mode = true
+text = "OFF"
+
+[node name="Advanced" type="VBoxContainer" parent="Content/Column/Scroll/List"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Head" type="Label" parent="Content/Column/Scroll/List/Advanced"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+custom_minimum_size = Vector2(0, 44)
+vertical_alignment = 2
+text = "ADVANCED"
+
+[node name="ServerRow" type="HBoxContainer" parent="Content/Column/Scroll/List/Advanced"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Label" type="Label" parent="Content/Column/Scroll/List/Advanced/ServerRow"]
+custom_minimum_size = Vector2(208, 0)
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Online server"
+
+[node name="Server" type="LineEdit" parent="Content/Column/Scroll/List/Advanced/ServerRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "wss://example.com"
+
+[node name="ResetServer" type="Button" parent="Content/Column/Scroll/List/Advanced/ServerRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_type_variation = &"GhostButton"
+text = "RESET"
+
+[node name="ServerHint" type="Label" parent="Content/Column/Scroll/List/Advanced"]
+layout_mode = 2
+theme_type_variation = &"MutedLabel"
+text = "Only change this if you run your own Rink Rush server."
+
+[node name="Back" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"GhostButton"
+text = "‹  BACK"
