@@ -42,6 +42,8 @@ they do right now.
 
 - You always control whoever on your team has the puck. When the other team steals it,
   control jumps to your skater who is closer to the puck.
+- **Rookie mode** (on by default, checkbox in the menu) softens the opponent bots so a
+  first-time player has a winnable match. Turn it off for full-strength AI.
 - Every button fires once per press. Holding Space while a pass arrives near the net
   sets up a one-timer: release to shoot.
 - Shots aimed roughly at the net are pulled toward the side the goalie is leaving open.
@@ -64,6 +66,8 @@ they do right now.
 
 Online play is **real**: a dedicated server simulates the whole match and owns
 possession, goals, penalties, and the clock. Clients send intents only.
+Your controlled skater moves with client-side prediction, so skating feels instant;
+each snapshot gently corrects the ghost back onto the server's state.
 
 **Run a server locally:**
 
@@ -91,8 +95,16 @@ No accounts, database, or credentials are needed — room codes are the only sta
 
 ## Building
 
-`export_presets.cfg` has two presets (Web, Linux Server). Install Godot 4.8 export
-templates once, then:
+`export_presets.cfg` has presets for Web, Linux Server and CrazyGames (the same build
+with the CrazyGames SDK script injected into `index.html`). Install Godot 4.8 export
+templates once, then either run the one-shot pipeline:
+
+```bash
+tools/release.sh           # import, run the test suite, export web + server, smoke-test
+tools/make_crazygames_build.sh   # build build/crazygames/ for the CrazyGames upload
+```
+
+or export by hand:
 
 ```bash
 mkdir -p build/web build/server
@@ -107,12 +119,12 @@ startup — no asset downloads.
 
 ## CrazyGames notes
 
-- Upload the contents of `build/web/` as an HTML5 game.
-- The build does not embed the CrazyGames SDK. Their onboarding generally expects
-  it (loading events, ad breaks, happytime on goals). Add the SDK script tag via
-  the export preset's `html/head_include` and call it from `scripts/game/main_menu.gd`
-  (e.g. after `loading` events) — that is the only integration left to do.
-- Tested loading in Chromium and Firefox headless: boots, no console errors.
+- Build with `tools/make_crazygames_build.sh` and upload the contents of
+  `build/crazygames/` as an HTML5 game. That build is `build/web/` plus the
+  CrazyGames SDK script tag in `index.html`.
+- The SDK is wired from `scripts/game/main_menu.gd` (loading events, gameplay
+  start/stop, happytime on goals).
+- Verified loading in Chromium and Firefox headless: boots, no console errors.
 
 ## Project layout
 
@@ -129,6 +141,7 @@ godot --headless --path . -s scripts/test/sim_test.gd      # rule/physics/AI tes
 godot --headless --path . -s scripts/test/playtest_probe.gd -- 10 newbie   # scripted-player match stats (newbie|careful|idle|ai)
 godot --headless --path . -s scripts/test/shot_lab.gd      # goal % by shot spot and power vs the AI goalie
 godot --headless --path . -s scripts/test/input_test.gd    # keyboard → action → sim
+godot --headless --path . -s scripts/test/predict_test.gd  # client prediction drift bounds
 godot --headless --path . -s scripts/test/net_probe.gd     # against a running server
 ```
 
@@ -137,9 +150,7 @@ The net probe needs the server on port 8799 and two instances (`-- --role=creato
 
 ## Known gaps
 
-- Online play sends inputs and renders server snapshots (~100 ms interpolation
-  buffer) with no client-side prediction; playable, but locals feel tighter than
-  the internet.
 - Balance (from `playtest_probe`, 3-minute games): bot vs bot ~6-5, a careful scripted
   player ~4-3 win, a button-masher ~3-7 loss. Save rate ~80%.
-- No CrazyGames SDK wired in (see above).
+- Online play predicts only movement: shots, checks and possession still wait on
+  the server snapshot, so actions can land ~100 ms late on a high-latency link.
