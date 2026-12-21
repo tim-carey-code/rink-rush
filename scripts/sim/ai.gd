@@ -261,11 +261,23 @@ func goalie_spot(g: Sim.Player) -> Vector2:
 		return net + Vector2(out * 16.0, 0.0)
 	var ahead := rel.x * out                 # how far in front of the goal line
 	var target: Vector2
-	if ahead < 0.0 or (ahead < 24.0 and absf(rel.y) > Sim.GOAL_MOUTH_HALF):
-		# Behind the net, or on the goal line beside it: seal the near post. A loose puck
-		# just in front of the crease in the mouth is not sealed; the goalie goes to it.
+	var beside := absf(rel.y) > Sim.GOAL_MOUTH_HALF
+	# Seal weight: 1 behind the net or on the goal line beside it, fading to 0 over the
+	# 12 px before 24 so the target does not jump when the puck moves out from beside the
+	# net (it was a 29 px step). Fading beyond 24 px cost ~3 points of save % in goalie_probe.
+	var seal_w := 0.0
+	if ahead < 0.0:
+		seal_w = 1.0
+	elif beside:
+		seal_w = clampf((24.0 - ahead) / 12.0, 0.0, 1.0)
+	# A loose puck just in front of the crease in the mouth is never sealed; the goalie goes to it.
+	var seal_pt := Vector2.ZERO
+	if seal_w > 0.0:
+		# Seal the near post.
 		var side := signf(rel.y) if absf(rel.y) > 1.0 else 1.0
-		target = net + Vector2(out * 16.0, side * (Sim.GOAL_MOUTH_HALF - 20.0))
+		seal_pt = net + Vector2(out * 16.0, side * (Sim.GOAL_MOUTH_HALF - 20.0))
+	if seal_w >= 1.0:
+		target = seal_pt
 	else:
 		# Split the angle between the two posts as the shooter sees them: where that
 		# line meets the goal line is the spot to cover. Straight out front it is the
@@ -277,14 +289,16 @@ func goalie_spot(g: Sim.Player) -> Vector2:
 		if absf(bis.x) > 0.01:
 			anchor = look + bis * ((net.x - look.x) / bis.x)
 		var rel_a := look - anchor
-		var dist := rel_a.length()
+		var dist := maxf(rel_a.length(), 0.001)
 		var dir := rel_a / dist
 		# 0 at the goal line, 1 straight out front.
 		var square := clampf(ahead / rel.length(), 0.0, 1.0)
 		var depth := minf(clampf(dist * 0.2, 60.0, 96.0) * lerpf(0.55, 1.0, square), dist * 0.6)
 		target = anchor + dir * depth
+		if seal_w > 0.0:
+			target = target.lerp(seal_pt, seal_w)
 	target.y = clampf(target.y, -(Sim.GOAL_MOUTH_HALF + 14.0), Sim.GOAL_MOUTH_HALF + 14.0)
-	# Rookie goalies react to the puck on the way, not to the shot itself.
+	# Goalies below full strength skip the shot read (only reachable via the skill dial).
 	if shot_on and puck.flight_t > 0.05 and _skill(g) >= 1.0:
 		var t := (g.pos.x - puck.pos.x) / pv.x
 		if t > 0.0 and t < 0.7:

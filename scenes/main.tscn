@@ -58,6 +58,7 @@ text = "PLAY  vs  BOTS"
 
 [node name="RookieCheck" type="CheckButton" parent="VBox"]
 unique_name_in_owner = true
+visible = false
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 button_pressed = true
