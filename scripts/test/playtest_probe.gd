@@ -18,6 +18,9 @@ func _init() -> void:
 	var reasons := {}
 	for m in n:
 		var sim := Sim.new()
+		sim.rng.seed = 1000 + m   # seeded so balance numbers are reproducible
+		if OS.get_environment("ROOKIE") != "":
+			sim.bot_skill[1] = OS.get_environment("ROOKIE").to_float()
 		var ai := SimAI.new(sim)
 		var space_hold := 0
 		while not sim.match_over and sim.tick < 30 * 600:

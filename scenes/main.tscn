@@ -56,6 +56,13 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 26
 text = "PLAY  vs  BOTS"
 
+[node name="RookieCheck" type="CheckButton" parent="VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+button_pressed = true
+text = "Rookie bots (easier opponents)"
+
 [node name="CreateRoom" type="Button" parent="VBox"]
 unique_name_in_owner = true
 layout_mode = 2

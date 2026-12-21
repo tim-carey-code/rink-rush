@@ -27,6 +27,10 @@ const MAX_TICK_AHEAD := 5
 
 func _ready() -> void:
 	is_server = role == "server"
+	if "--server" in OS.get_cmdline_user_args():
+		# Dedicated-server mode via launch args, so the exported binary works
+		# without a scene override (template builds reject `-- scene.tscn`).
+		is_server = true
 	if is_server:
 		_start_server()
 	else:
@@ -71,6 +75,8 @@ func send_rematch() -> void:
 	if multiplayer.multiplayer_peer != null and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
 		c2s_rematch.rpc_id(1)
 
+var _sim_accum := 0.0                            # physics frames vs Sim.TICK pacing
+
 func _physics_process(_dt: float) -> void:
 	if is_server:
 		_server_tick()
@@ -92,7 +98,7 @@ func _on_peer_disconnected(id: int) -> void:
 		var room: Dictionary = _room_of_peer(id)
 		if not room.is_empty():
 			room.peers.erase(id)
-			if room.state == "playing" and room.peers.is_empty():
+			if room.peers.is_empty():
 				room.state = "empty"
 			elif room.state == "playing":
 				room.state = "waiting"
@@ -181,7 +187,17 @@ func c2s_input(intent: Dictionary) -> void:
 	var room: Dictionary = _room_of_peer(id)
 	if room.is_empty() or room.state != "playing":
 		return
-	room.intents[id] = intent
+	room.intents[id] = _sanitize_intent(intent)
+
+# Never trust a client dictionary: rebuild with known keys, clamp ranges.
+func _sanitize_intent(raw: Dictionary) -> Dictionary:
+	var out := {}
+	for k in ["mx", "my", "ax", "ay"]:
+		var v = raw.get(k, 0.0)
+		out[k] = clampf(float(v) if (v is float or v is int) else 0.0, -1.0, 1.0)
+	for k in ["sh", "ps", "ck", "sw"]:
+		out[k] = bool(raw.get(k, false))
+	return out
 
 @rpc("any_peer", "call_remote", "reliable")
 func c2s_rematch() -> void:
@@ -189,18 +205,31 @@ func c2s_rematch() -> void:
 		return
 	var id := multiplayer.get_remote_sender_id()
 	var room: Dictionary = _room_of_peer(id)
-	if room.is_empty() or room.state != "playing":
+	if room.is_empty():
+		return
+	# Votes count during play (early reset) and after the match ("over"):
+	# _server_tick flips the room to "over" when sim.match_over, which used to
+	# lock out post-game rematches entirely.
+	if room.state != "playing" and room.state != "over":
 		return
 	room.rematch[id] = true
 	if room.rematch.size() >= room.peers.size():
 		room.sim = Sim.new()
 		room.rematch = {}
+		room.state = "playing"
 		broadcast_event(room, {"kind": "restart"})
 		print("[server] room %s rematch" % room.code)
 	else:
 		broadcast_event(room, {"kind": "rematch_request"})
 
 func _server_tick() -> void:
+	# Physics runs at 60 Hz but the sim is authored at Sim.TICK (30 Hz).
+	# Stepping every frame used to run matches at double speed and drain the
+	# game clock twice as fast; accumulate and step on the sim's schedule.
+	_sim_accum += 1.0 / 60.0
+	if _sim_accum < Sim.TICK:
+		return
+	_sim_accum -= Sim.TICK
 	for code in rooms:
 		var room: Dictionary = rooms[code]
 		if room.state != "playing" or room.sim == null:
@@ -244,9 +273,11 @@ func broadcast_snapshot(room: Dictionary) -> void:
 	for pen in sim.penalties:
 		pens.append({"team": pen.team, "slot": pen.slot, "time_left": pen.time_left})
 	var snap := {
+		"v": 1,
 		"t": Time.get_ticks_msec() / 1000.0,
-		"players": pos,
+		"players": pos,          # flat [x0,y0,x1,y1,...] per slot
 		"puck": [sim.puck.pos.x, sim.puck.pos.y],
+		"carrier": sim.puck.carrier,
 		"score": [sim.score[0], sim.score[1]],
 		"clock": sim.clock,
 		"period": sim.period,
@@ -258,7 +289,7 @@ func broadcast_snapshot(room: Dictionary) -> void:
 		"active": [sim.active[0], sim.active[1]],
 		"boxed": boxed,
 		"penalties": pens,
-		"charges": charges,
+		"charges": charges,      # [team0 active charge, team1 active charge]
 	}
 	for id in room.peers:
 		s2c_snap.rpc_id(id, snap)

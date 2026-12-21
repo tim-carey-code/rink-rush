@@ -143,6 +143,10 @@ var overtime := false
 var match_over := false
 var winner := -1            # -1 tie, else team index
 var active := [-1, -1]      # per team: slot of the human/AI-controlled skater
+# Per-team AI strength (1.0 = full-strength bots). Rookie mode lowers the
+# OPPONENT's team so new players get a fair first run; the human's own
+# teammate stays at full strength so the game still feels like hockey.
+var bot_skill := [1.0, 1.0]
 var events: Array[Dictionary] = []   # consumed by caller each tick
 
 func _init() -> void:
@@ -238,7 +242,7 @@ func setup_faceoff(first: bool) -> void:
 		Vector2(70, 0), Vector2(260, -170),
 	]
 	for p in players:
-		p.stun = 0.0; p.check_t = 0.0; p.charge = 0.0; p.shooting = false; p.ai_hold_shoot = 0.0
+		p.stun = 0.0; p.check_t = 0.0; p.charge = 0.0; p.shooting = false; p.ai_hold_shoot = 0.0; p.ai_check_wait = 0.0
 		if p.is_goalie:
 			p.pos = own_net(p.team) * 0.93
 			p.vel = Vector2.ZERO
@@ -491,6 +495,14 @@ func _player_tick(p: Player, inp: Dictionary, dt: float) -> void:
 				if (ps_press or sw_press) and active[p.team] == p.slot and not mate.in_box:
 					set_active(p.team, mate.slot)
 
+	# Movement integration is shared with the client-side prediction
+	# (match_view.gd): identical math keeps prediction drift bounded and
+	# lets snapshots correct it.
+	step_move(p, move, dt, aim)
+
+## Movement integration shared by step() and the client-side prediction:
+## windup slowdown, acceleration, facing and board constraint.
+func step_move(p: Player, move: Vector2, dt: float, aim := Vector2.ZERO) -> void:
 	# While winding up, carrier slows down (windup commitment)
 	if p.shooting and move.length() > 0.1:
 		move = move * 0.5
@@ -859,6 +871,9 @@ func _puck_tick(dt: float) -> void:
 func _stick_checks(c: Player) -> void:
 	if c.is_goalie:
 		return
+	# A carrier who just picked the puck up gets a moment before sticks find it.
+	if c.poss_t < POKE_GRACE:
+		return
 	for o in players:
 		if o.team == c.team or o.is_goalie or o.in_box or o.stun > 0.0:
 			continue
@@ -872,9 +887,6 @@ func _stick_checks(c: Player) -> void:
 		var chance := clampf(0.1 + closing / 900.0, 0.08, 0.7)
 		if c.shooting or c.vel.length() < 120.0:
 			chance += 0.15
-		# A carrier who just picked the puck up gets a moment before sticks find it.
-		if c.poss_t < POKE_GRACE:
-			continue
 		chance *= TICK * POKE_RATE
 		if rng.randf() < chance:
 			release_puck((o.pos - c.pos).normalized().rotated(rng.randf_range(-0.6, 0.6)) * -180.0 + o.vel * 0.3)
@@ -902,13 +914,16 @@ func _goalie_saves() -> void:
 		# How close the puck's path passes to the goalie's middle: a shot straight at the
 		# chest is easy, one that just reaches the glove or pad is a coin flip.
 		var miss := d
-		if spd > 1.0 and toward:
+		# Only a puck still coming at the goalie can hit the body: one already past the
+		# goalie and heading into the net is not a body save.
+		if spd > 1.0 and toward and (g.pos - puck.pos).dot(puck.vel) > 0.0:
 			miss = minf(d, absf((g.pos - puck.pos).cross(puck.vel / spd)))
 		var in_body := d <= body or miss <= body - PUCK_R
 		# Body = always a save. Glove/pad reach: softer shots are easy, rockets get through.
 		# Quick shots from in close, and shots after a cross-ice pass while the goalie is
 		# still sliding, beat the goalie more often than long, soft ones at a set goalie.
 		var frac := clampf((miss - (body - PUCK_R)) / (GOALIE_REACH + PUCK_R), 0.0, 1.0)
+		# Floor of 0.25: even a rocket at the very tip of the glove is stopped one time in four.
 		var save_p := 1.0 if in_body else clampf(SAVE_BASE - frac * SAVE_EDGE_DROP + puck.flight_t * 0.5 - (spd - 600.0) / 2400.0 - g.vel.length() * SAVE_MOVING_DROP, 0.25, 0.97)
 		if rng.randf() > save_p:
 			puck.save_cd = 0.15

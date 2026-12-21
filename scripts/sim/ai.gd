@@ -11,6 +11,7 @@ const CARRIER_GRACE := 0.5         # no bot hit on someone who just got the puck
 const CHECK_PAUSE_MIN := 0.4       # bots wait this long between check decisions...
 const CHECK_PAUSE_MAX := 0.9
 const CHECK_COMMIT := 0.9          # ...and only commit to some of them (else stick/skate)
+const ROOKIE_SKILL := 0.85          # opponent bot strength in rookie mode. Only softens reaction time, check range, shot patience, aim and goalie anticipation (no per-tick hesitation: that made rookie a walkover). Tuned with playtest_probe newbie, 24 seeded matches: 0.85 W20-L4 GF 5.8 GA 3.3 vs full strength W23-L1 GF 6.9 GA 3.1; 0.75 W21-L3, so below ~0.85 adds little and gets lopsided
 
 var sim: Sim
 var human_slots: Array[int] = []   # slots receiving real input this match
@@ -31,6 +32,9 @@ func set_humans(slots: Array) -> void:
 	for s in slots:
 		human_slots.append(s)
 
+func _skill(p: Sim.Player) -> float:
+	return clampf(sim.bot_skill[p.team], 0.4, 1.0) if p.team < sim.bot_skill.size() else 1.0
+
 func _rising(slot: int, key: String, want: bool) -> bool:
 	var k := "%d_%s" % [slot, key]
 	var prev: bool = _edge.get(k, false)
@@ -46,7 +50,7 @@ func gather_inputs(dt: float) -> Array:
 		if not human_slots.has(p.slot):
 			if p.is_goalie:
 				_goalie(p, inp, dt)
-			elif sim.phase == Sim.Phase.PLAY and sim.play_t >= REACTION:
+			elif sim.phase == Sim.Phase.PLAY and sim.play_t >= REACTION / _skill(p):
 				_skater(p, inp, dt)
 		inputs[p.slot] = inp
 	return inputs
@@ -82,6 +86,7 @@ func _steer(target: Vector2, p: Sim.Player, avoid: bool) -> Dictionary:
 	return {"mx": v.x, "my": v.y}
 
 func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
+	var sk := _skill(p)
 	var mate := sim.teammate_of(p)
 	var opp_net := sim.opposite_net(p.team)
 	if sim.puck.carrier != p.slot:
@@ -100,12 +105,18 @@ func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
 		# Long shots rarely beat a goalie who is square to the puck, so with an open
 		# lane bots skate in to the slot first; under pressure they still let it go.
 		var in_slot := dist_net < 330.0
-		if p.shooting or (good_spot and ((lane_open and (in_slot or hold > 1.5)) or (pressured and in_slot) or hold > 2.5)):
+		# Weaker bots need more settled possession before they pull the trigger.
+		var patience := (1.0 - sk) * 3.0
+		if p.shooting or (good_spot and ((lane_open and (in_slot or hold > 1.5 + patience)) or (pressured and in_slot) or hold > 2.5 + patience)):
 			# Wind up and fire. Charge less when someone is closing in.
 			var want := 0.5 if pressured else 0.8
 			if p.charge < want:
 				inp.sh = true
 			var aim := (opp_net - p.pos).normalized()
+			if sk < 1.0:
+				# Spray: aim wanders off target in proportion to weakness.
+				aim.y += sim.rng.randf_range(-1.0, 1.0) * (1.0 - sk) * 1.1
+				aim = aim.normalized()
 			inp.ax = aim.x; inp.ay = aim.y
 			var keep := _steer(opp_net, p, true)
 			inp.mx = keep.mx * 0.4; inp.my = keep.my * 0.4
@@ -151,7 +162,7 @@ func _defend(p: Sim.Player, carrier: Sim.Player, inp: Dictionary, dt: float) -> 
 		p.ai_check_wait = maxf(0.0, p.ai_check_wait - dt)
 		# Give a fresh carrier a moment to look up, and don't throw a hit every
 		# time the cooldown ends: a defender picks their moment.
-		if d < CHECK_RANGE and sim.puck.carrier == carrier.slot and p.check_cd <= 0.0 \
+		if d < CHECK_RANGE * _skill(p) and sim.puck.carrier == carrier.slot and p.check_cd <= 0.0 \
 				and p.ai_check_wait <= 0.0 and carrier.poss_t > CARRIER_GRACE and _path_clear(p, carrier):
 			p.ai_check_wait = sim.rng.randf_range(CHECK_PAUSE_MIN, CHECK_PAUSE_MAX)
 			if sim.rng.randf() < CHECK_COMMIT:
@@ -241,8 +252,9 @@ func goalie_spot(g: Sim.Player) -> Vector2:
 	var rel := look - net
 	var ahead := rel.x * out                 # how far in front of the goal line
 	var target: Vector2
-	if ahead < 24.0:
-		# Behind the net or on the goal line: seal the near post.
+	if ahead < 0.0 or (ahead < 24.0 and absf(rel.y) > Sim.GOAL_MOUTH_HALF):
+		# Behind the net, or on the goal line beside it: seal the near post. A loose puck
+		# just in front of the crease in the mouth is not sealed; the goalie goes to it.
 		var side := signf(rel.y) if absf(rel.y) > 1.0 else 1.0
 		target = net + Vector2(out * 16.0, side * (Sim.GOAL_MOUTH_HALF - 20.0))
 	else:
@@ -263,7 +275,8 @@ func goalie_spot(g: Sim.Player) -> Vector2:
 		var depth := minf(clampf(dist * 0.2, 60.0, 96.0) * lerpf(0.55, 1.0, square), dist * 0.6)
 		target = anchor + dir * depth
 	target.y = clampf(target.y, -(Sim.GOAL_MOUTH_HALF + 14.0), Sim.GOAL_MOUTH_HALF + 14.0)
-	if shot_on and puck.flight_t > 0.05:
+	# Rookie goalies react to the puck on the way, not to the shot itself.
+	if shot_on and puck.flight_t > 0.05 and _skill(g) >= 1.0:
 		var t := (g.pos.x - puck.pos.x) / pv.x
 		if t > 0.0 and t < 0.7:
 			var cross_y := puck.pos.y + pv.y * t

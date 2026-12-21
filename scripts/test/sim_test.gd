@@ -23,6 +23,8 @@ func _init() -> void:
 	test_teammate_contact()
 	test_ai_after_switch()
 	test_press_edges()
+	test_goalie_loose_puck()
+	test_goalie_ignores_passed_puck()
 	print("== Done. failures=", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -286,6 +288,7 @@ func test_teammate_contact() -> void:
 func test_ai_after_switch() -> void:
 	print("- AI keeps driving your teammate after control switches")
 	var sim := Sim.new()
+	sim.rng.seed = 20261220   # deterministic CI: random draws made this flaky (~1 in 15 runs)
 	var ai := SimAI.new(sim)
 	var idle := 0
 	for i in 30 * 40:
@@ -314,3 +317,51 @@ func test_press_edges() -> void:
 			if e.kind == "check":
 				checks += 1
 	check(checks == 1, "one check per press (got %d)" % checks)
+
+func test_goalie_loose_puck() -> void:
+	print("- goalie goes to a loose puck in the crease, seals the post only when it is beside/behind the net")
+	var sim := Sim.new()
+	sim.phase = Sim.Phase.PLAY
+	var ai := SimAI.new(sim)
+	var g := sim.goalie_of(0)
+	var net := sim.own_net(0)
+	var out := 1.0   # team 0 defends the left net: "in front" is +x
+	sim.puck.carrier = -1
+	sim.puck.vel = Vector2.ZERO
+	# 5-23 px in front of the line, inside the mouth: the goalie must not leave for the post.
+	for ahead in [5.0, 15.0, 23.0, 30.0]:
+		sim.puck.pos = net + Vector2(out * ahead, 10.0)
+		var t := ai.goalie_spot(g)
+		check(absf(t.y) < Sim.GOAL_MOUTH_HALF - 25.0, "loose puck %.0f px out: goalie stays in the middle (target y %.0f)" % [ahead, t.y])
+	# Beside the net on the goal line: seal the post.
+	sim.puck.pos = net + Vector2(out * 10.0, Sim.GOAL_MOUTH_HALF + 60.0)
+	check(ai.goalie_spot(g).y > Sim.GOAL_MOUTH_HALF - 30.0, "puck beside the net: goalie seals the near post")
+	# Behind the net.
+	sim.puck.pos = net + Vector2(-out * 30.0, 20.0)
+	check(ai.goalie_spot(g).y > Sim.GOAL_MOUTH_HALF - 30.0, "puck behind the net: goalie seals the near post")
+
+func test_goalie_ignores_passed_puck() -> void:
+	print("- a puck already past the goalie is not a guaranteed body save")
+	var saves := 0
+	var trials := 60
+	for i in trials:
+		var sim := Sim.new()
+		sim.phase = Sim.Phase.PLAY
+		sim.rng.seed = i
+		var g := sim.goalie_of(0)
+		var net := sim.own_net(0)
+		# Goalie stands out front; the puck is just behind the goalie's line, still
+		# heading into the net. Its line of travel passes within body width of the
+		# goalie, but it is already past, so only the glove/pad chance applies.
+		g.pos = net + Vector2(60.0, 0.0)
+		g.vel = Vector2.ZERO
+		sim.puck.carrier = -1
+		sim.puck.pos = g.pos + Vector2(-30.0, 20.0)
+		sim.puck.vel = Vector2(-700.0, 0.0)
+		sim.puck.save_cd = 0.0
+		sim.events.clear()
+		sim._goalie_saves()
+		for e in sim.events:
+			if e.kind == "save":
+				saves += 1
+	check(saves > 0 and saves < trials, "passed puck is saved sometimes, not always (%d/%d)" % [saves, trials])
