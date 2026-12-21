@@ -23,6 +23,8 @@ func _init() -> void:
 	test_teammate_contact()
 	test_ai_after_switch()
 	test_press_edges()
+	test_goalie_loose_puck()
+	test_goalie_ignores_passed_puck()
 	print("== Done. failures=", failures)
 	quit(1 if failures > 0 else 0)
 
@@ -170,35 +172,37 @@ func test_interference() -> void:
 
 func test_check_carrier() -> void:
 	print("- check on carrier = legal poke")
-	var sim := Sim.new()
-	sim.phase = Sim.Phase.PLAY
-	var a := sim.players[0]      # carrier
-	var b := sim.players[2]      # opponent
-	a.pos = Vector2(0, 0)
-	a.vel = Vector2(0, 0)
-	sim.puck.carrier = 0
-	b.pos = Vector2(150, 0)
-	b.facing = Vector2.LEFT
-	b.vel = Vector2(-300, 0)
-	b.check_cd = 0.0
-	var inp := _mk_inputs(sim.players.size())
-	var poke := false
+	# Strips are a dice roll now (a carrier can ride out a hit), so try it a few times.
+	var loose := 0
 	var pen := false
-	var ai := SimAI.new(sim)
-	ai.set_human(0)
-	ai.set_human(2)
-	for i in 90:
-		var inputs := ai.gather_inputs(Sim.TICK)
-		inputs[2].ck = true
-		sim.step(Sim.TICK, inputs)
-		for e in sim.events:
-			if e.kind == "poke":
-				poke = true
-			if e.kind == "penalty":
-				pen = true
-		if poke:
-			break
-	check(poke, "check knocks puck loose")
+	for trial in 20:
+		var sim := Sim.new()
+		sim.rng.seed = 77 + trial
+		sim.phase = Sim.Phase.PLAY
+		var a := sim.players[0]      # carrier
+		var b := sim.players[2]      # opponent
+		a.pos = Vector2(0, 0)
+		a.vel = Vector2(0, 0)
+		sim.puck.carrier = 0
+		a.poss_t = 2.0               # has had the puck a while
+		b.pos = Vector2(150, 0)
+		b.facing = Vector2.LEFT
+		b.vel = Vector2(-300, 0)
+		b.check_cd = 0.0
+		var ai := SimAI.new(sim)
+		ai.set_human(0)
+		ai.set_human(2)
+		for i in 90:
+			var inputs := ai.gather_inputs(Sim.TICK)
+			inputs[2].ck = true
+			sim.step(Sim.TICK, inputs)
+			for e in sim.events:
+				if e.kind == "penalty":
+					pen = true
+			if sim.puck.carrier != 0:
+				loose += 1
+				break
+	check(loose >= 12 and loose < 20, "check knocks the puck loose most of the time, not always (%d/20)" % loose)
 	check(not pen, "no penalty for checking the carrier")
 
 func test_match_flow() -> void:
@@ -313,3 +317,52 @@ func test_press_edges() -> void:
 			if e.kind == "check":
 				checks += 1
 	check(checks == 1, "one check per press (got %d)" % checks)
+
+func test_goalie_loose_puck() -> void:
+	print("- goalie goes to a loose puck in the crease, seals the post only when it is beside/behind the net")
+	var sim := Sim.new()
+	sim.phase = Sim.Phase.PLAY
+	var ai := SimAI.new(sim)
+	var g := sim.goalie_of(0)
+	var net := sim.own_net(0)
+	var out := 1.0   # team 0 defends the left net: "in front" is +x
+	sim.puck.carrier = -1
+	sim.puck.vel = Vector2.ZERO
+	# 5-23 px in front of the line, inside the mouth: the goalie must not leave for the post.
+	for ahead in [5.0, 15.0, 23.0, 30.0]:
+		sim.puck.pos = net + Vector2(out * ahead, 10.0)
+		var t := ai.goalie_spot(g)
+		check(absf(t.y) < Sim.GOAL_MOUTH_HALF - 25.0, "loose puck %.0f px out: goalie stays in the middle (target y %.0f)" % [ahead, t.y])
+	# Beside the net on the goal line: seal the post.
+	sim.puck.pos = net + Vector2(out * 10.0, Sim.GOAL_MOUTH_HALF + 60.0)
+	check(ai.goalie_spot(g).y > Sim.GOAL_MOUTH_HALF - 30.0, "puck beside the net: goalie seals the near post")
+	# Behind the net.
+	sim.puck.pos = net + Vector2(-out * 30.0, 20.0)
+	check(ai.goalie_spot(g).y > Sim.GOAL_MOUTH_HALF - 30.0, "puck behind the net: goalie seals the near post")
+
+func test_goalie_ignores_passed_puck() -> void:
+	print("- a puck already past the goalie is not a guaranteed body save")
+	var saves := 0
+	var trials := 60
+	for i in trials:
+		var sim := Sim.new()
+		sim.phase = Sim.Phase.PLAY
+		sim.rng.seed = i
+		var g := sim.goalie_of(0)
+		var net := sim.own_net(0)
+		# Goalie stands out front; the puck is just behind the goalie's line, still
+		# heading into the net. Its line of travel passes within body width of the
+		# goalie, but it is already past, so only the glove/pad chance applies.
+		g.pos = net + Vector2(60.0, 0.0)
+		g.vel = Vector2.ZERO
+		sim.puck.carrier = -1
+		sim.puck.pos = g.pos + Vector2(-30.0, 20.0)
+		sim.puck.vel = Vector2(-700.0, 0.0)
+		sim.puck.flight_t = 0.2   # a live shot, not the 9 s default that clamps save chance to 0.97
+		sim.puck.save_cd = 0.0
+		sim.events.clear()
+		sim._goalie_saves()
+		for e in sim.events:
+			if e.kind == "save":
+				saves += 1
+	check(saves > 0 and saves < trials, "passed puck is saved sometimes, not always (%d/%d)" % [saves, trials])

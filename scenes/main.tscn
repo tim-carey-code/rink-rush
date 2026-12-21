@@ -46,6 +46,7 @@ text = "Play vs bots"
 [node name="RookieCheck" type="CheckButton" parent="Buttons"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 32)
+visible = false
 layout_mode = 2
 button_pressed = true
 text = "Rookie bots (easier opponents)"

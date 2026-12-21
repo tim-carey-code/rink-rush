@@ -77,18 +77,25 @@ Chromium's "GPU stall due to ReadPixels" warnings from screenshotting.
 
 ## Rookie balance (tuning dial)
 
-`SimAI.ROOKIE_SKILL` (scripts/sim/ai.gd) scales the local opponent: slower
-reaction, longer possession before shooting, aim spray, shorter check range,
-per-tick hesitation (coasts), no predictive goalie slide. Tuned with the
-newbie probe:
+`SimAI.ROOKIE_SKILL` (scripts/sim/ai.gd) is currently **1.0, i.e. rookie mode
+has no effect** and the menu's "Rookie bots" CheckButton is hidden
+(`visible = false` in scenes/main.tscn; the `[game] rookie` plumbing still
+works). After the goalie/shot rework, full-strength bots are already much
+easier than the old rookie bots. Seeded newbie probe, 64 matches:
 
 ```bash
-ROOKIE=0.75 godot --headless -s scripts/test/playtest_probe.gd   # 8 matches
-# current: 0.75 → GF 3.9 / GA 4.2, shots 28-33 (winnable, not a walkover)
-#           1.0 (off) → GF 3.1 / GA 6.9; 0.6 was an 8-0 walkover
+ROOKIE=0.85 godot --headless --path . -s scripts/test/playtest_probe.gd -- 64 newbie
+# full strength (1.0): W57-L7, GF 6.5 / GA 3.1; idle human GA 3.2/match
+# master's rookie 0.75: W22-L42 (the bar this PR already clears at 1.0)
+# 0.85 as shipped before: W51-L13, idle GA 6.3 (harder than full strength).
+# Reaction/check/aim-only variant (no patience, goalie always reads): <=0.55 is a
+# walkover (64-0); 0.6-0.65 W61-L3 / W59-L5; 0.7-0.85 W53-L11 / W58-L6 with idle
+# GA 4.5-4.8 (worse than full strength): too steep and non-monotonic to ship.
 ```
 
-The menu CheckButton (default ON) persists to `user://settings.cfg`
+The skill dial (reaction time, check range, shot patience, aim spray, goalie
+shot-read) is kept for experiments. Re-measure newbie, careful AND idle styles
+before turning it back on. The setting persists to `user://settings.cfg`
 `[game] rookie`. Online matches ignore it (both bots full strength).
 
 ## Shipping checklist
