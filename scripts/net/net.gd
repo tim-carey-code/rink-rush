@@ -28,8 +28,11 @@ const MAX_TICK_AHEAD := 5
 # fit, or players on 200 ms ping mostly see the puck squirt loose.
 const ONLINE_DRAW_WINDOW := 1.0
 # Inputs go out on the unreliable channel as levels, so a very short SHOOT tap
-# could fall between packets. A fresh press is held for at least this long.
+# could fall between packets. During faceoffs (set by the match view) a fresh
+# press is held for at least this long; in open play taps go out as-is so
+# quick shots and double taps behave like a local game.
 const SHOOT_TAP_HOLD := 0.12
+var faceoff_active := false
 var _sh_was := false
 var _sh_hold_until := 0.0
 
@@ -97,7 +100,7 @@ func _physics_process(_dt: float) -> void:
 	var it := latest_intent
 	var now := Time.get_ticks_msec() / 1000.0
 	var sh: bool = it.get("sh", false)
-	if sh and not _sh_was:
+	if sh and not _sh_was and faceoff_active:
 		_sh_hold_until = now + SHOOT_TAP_HOLD
 	_sh_was = sh
 	if not sh and now < _sh_hold_until:

@@ -82,6 +82,7 @@ func _on_play_bots() -> void:
 func _on_create_room() -> void:
 	_save_server()
 	get_tree().set_meta("match_mode", "online")
+	status.remove_theme_color_override("font_color")
 	status.text = "Connecting..."
 	var net := get_tree().root.get_node("Net")
 	net.join(%ServerEdit.text.strip_edges())
@@ -94,6 +95,7 @@ func _on_create_room() -> void:
 func _on_join_room() -> void:
 	_save_server()
 	get_tree().set_meta("match_mode", "online")
+	status.remove_theme_color_override("font_color")
 	status.text = "Connecting..."
 	var net := get_tree().root.get_node("Net")
 	net.join(%ServerEdit.text.strip_edges())

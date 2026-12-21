@@ -169,6 +169,7 @@ func _physics_process(_dt: float) -> void:
 		_human_slot = me
 		var it: Dictionary = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
 		net.latest_intent = it
+		net.faceoff_active = sim.phase == Sim.Phase.FACEOFF_WAIT or sim.draw_t > 0.0
 		_predict(me, it, get_physics_process_delta_time())
 		# quick rematch
 		if sim.match_over and Input.is_action_just_pressed("pass"):
