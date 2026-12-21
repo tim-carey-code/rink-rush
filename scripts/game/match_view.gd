@@ -40,8 +40,16 @@ var _acc := 0.0
 
 # online interpolation state
 var net: Node = null              # MatchNet (scripts/net/net_client.gd)
-var _snaps: Array = []            # [{t, players:[[x,y],...], puck:[x,y]}]
+var _snaps: Array = []            # [{t, players:[x0,y0,...], puck:[x,y]}]
 var _local_time := 0.0
+var _snap_time_offset := INF      # server clock minus local clock, set on first snapshot
+
+# Client-side movement prediction (online): a ghost copy of the controlled
+# skater integrates the same movement math (Sim.step_move) against local input
+# between snapshots, so movement responds instantly instead of after ~90 ms.
+# Snapshots correct the ghost: big error snaps, small error eases out.
+var _ghost: Sim.Player = null
+var _ghost_shot_armed := false    # local windup tracking (press -> shooting)
 
 # fx
 var _flash := 0.0                 # white flash on goal
@@ -59,9 +67,11 @@ var _ad_after_goal := false
 
 @onready var hud_layer: CanvasLayer = $HUD
 
-func setup_local() -> void:
+func setup_local(rookie := false) -> void:
 	mode = Mode.LOCAL
 	sim = Sim.new()
+	if rookie:
+		sim.bot_skill[1] = SimAI.ROOKIE_SKILL
 	ai = SimAI.new(sim)
 	ai.set_human(sim.active[0])
 	sim.auto_draw[my_team] = false
@@ -88,7 +98,7 @@ func _ready() -> void:
 		setup_online(net, net.my_team)
 		_set_banner("WAITING FOR SERVER...", Color.WHITE, 1.0)
 	else:
-		setup_local()
+		setup_local(get_tree().get_meta("rookie", false))
 	CrazySDK.set_gameplay(true)
 
 func _process(delta: float) -> void:
@@ -106,6 +116,29 @@ func _process(delta: float) -> void:
 			a[k] = maxf(0.0, a[k] - delta)
 	queue_redraw()
 	_update_hud()
+	if OS.has_feature("web"):
+		_web_state_bridge(delta)
+
+## Headless-QA bridge: expose match state as window.render_game_to_text() so
+## browser test runners (web-game-playtest) can assert on it.
+var _web_bridge_t := 0.0
+
+const PHASE_NAMES := ["FACEOFF_WAIT", "PLAY", "GOAL_CELEB", "PENALTY_STOP", "PERIOD_BREAK", "GAME_OVER"]
+
+func _web_state_bridge(dt: float) -> void:
+	_web_bridge_t -= dt
+	if _web_bridge_t > 0.0:
+		return
+	_web_bridge_t = 0.4
+	var pn: String = PHASE_NAMES[sim.phase] if sim != null and sim.phase < PHASE_NAMES.size() else "BOOT"
+	var js := "window.__rr_state = '%s';" % JSON.stringify({
+		"phase": pn, "period": sim.period if sim != null else 0,
+		"score0": sim.score[0] if sim != null else -1,
+		"score1": sim.score[1] if sim != null else -1,
+		"rookie": get_tree().get_meta("rookie", false),
+	})
+	JavaScriptBridge.eval(js, true)
+	JavaScriptBridge.eval("window.render_game_to_text = function(){ return window.__rr_state || ''; };", true)
 
 func _physics_process(_dt: float) -> void:
 	if sim == null:
@@ -134,10 +167,62 @@ func _physics_process(_dt: float) -> void:
 	elif mode == Mode.ONLINE and net != null:
 		var me: int = sim.active[my_team]
 		_human_slot = me
-		net.latest_intent = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
+		var it: Dictionary = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
+		net.latest_intent = it
+		_predict(me, it, get_physics_process_delta_time())
 		# quick rematch
 		if sim.match_over and Input.is_action_just_pressed("pass"):
 			_rematch()
+
+func _predict(me: int, it: Dictionary, dt: float) -> void:
+	if me < 0 or me >= sim.players.size():
+		_ghost = null
+		return
+	var auth: Sim.Player = sim.players[me]
+	if _ghost == null or _ghost.slot != me:
+		_ghost = Sim.Player.new()
+		_ghost.slot = me
+		_ghost.team = auth.team
+		_ghost.is_goalie = auth.is_goalie
+		_ghost.pos = auth.pos
+		_ghost.vel = auth.vel
+		_ghost.facing = auth.facing
+	# Modifiers the server owns drift in with snapshots; we track our own
+	# shot windup locally because it is immediate feedback.
+	_ghost.stun = auth.stun
+	_ghost.in_box = auth.in_box
+	if sim.phase != Sim.Phase.PLAY or sim.draw_t > 0.0:
+		# Stoppages freeze the server sim, and the server holds both centers
+		# during the faceoff draw; pin the ghost so the skater does not skate
+		# and rubber-band back.
+		_ghost.pos = auth.pos
+		_ghost.vel = auth.vel
+		_ghost_shot_armed = it.get("sh", false)
+		return
+	var sh: bool = it.get("sh", false)
+	var has_puck: bool = sim.puck.carrier == me
+	if sh and not _ghost_shot_armed and has_puck and not auth.is_goalie:
+		_ghost.shooting = true
+		_ghost.charge = 0.0
+	if _ghost.shooting:
+		_ghost.charge = minf(1.0, _ghost.charge + dt / Sim.CHARGE_TIME)
+		if not sh:
+			_ghost.shooting = false   # the real shot happens server-side
+	_ghost_shot_armed = sh
+	var ck: bool = it.get("ck", false)
+	if ck and not auth.prev_ck and auth.check_cd <= 0.0 and not has_puck:
+		var cmove := Vector2(it.get("mx", 0.0), it.get("my", 0.0))
+		if cmove.length() > 0.05:
+			_ghost.check_t = Sim.CHECK_TIME
+			_ghost.check_dir = cmove.normalized()
+	auth.prev_ck = ck
+	var move := Vector2(it.get("mx", 0.0), it.get("my", 0.0))
+	if move.length() > 1.0:
+		move = move.normalized()
+	if _ghost.stun > 0.0:
+		move = Vector2.ZERO   # checked or beaten on the draw: the server holds us too
+	var aim := Vector2(it.get("ax", 0.0), it.get("ay", 0.0))
+	sim.step_move(_ghost, move, dt, aim)
 
 ## Rematch after a finished match. Local matches get a midgame ad first.
 func _rematch() -> void:
@@ -148,7 +233,7 @@ func _rematch() -> void:
 	if CrazySDK.ad_in_progress:
 		return
 	CrazySDK.request_midgame(func():
-		setup_local()
+		setup_local(get_tree().get_meta("rookie", false))
 		_over = false
 		CrazySDK.set_gameplay(true))
 
@@ -280,6 +365,8 @@ func _handle_event(e: Dictionary) -> void:
 			Sfx.play("pass", -4.0, 0.8)
 		"restart", "start":
 			_snaps.clear()
+			_snap_time_offset = INF
+			_ghost = null
 			_over = false
 			CrazySDK.set_gameplay(true)
 			_set_banner("MATCH START", Color.WHITE, 1.4)
@@ -299,22 +386,33 @@ func _set_banner(txt: String, col: Color, t: float) -> void:
 # ---------------- online snapshots ----------------
 
 func _on_snapshot(snap: Dictionary) -> void:
+	# Ignore snapshots from an incompatible server contract.
+	if snap.get("v", 0) != 1:
+		return
+	if _snap_time_offset == INF:
+		# The server stamps snapshots with ITS uptime; align it with ours once.
+		_snap_time_offset = snap.t - _local_time
 	_snaps.append(snap)
 	while _snaps.size() > 20:
 		_snaps.pop_front()
 	# mirror rule state into the local sim copy for HUD display
 	sim.score = [snap.score[0], snap.score[1]]
 	sim.clock = snap.clock
+	sim.puck.carrier = snap.get("carrier", sim.puck.carrier)
 	sim.period = snap.period
 	sim.phase = snap.phase
 	sim.phase_t = snap.phase_t
 	sim.draw_t = snap.get("draw_t", 0.0)
+	sim.draw_window = snap.get("draw_window", Sim.DRAW_WINDOW)
 	sim.overtime = snap.overtime
 	sim.match_over = snap.match_over
 	sim.winner = snap.winner
 	sim.active = [snap.active[0], snap.active[1]]
 	for i in snap.boxed.size():
 		sim.players[i].in_box = snap.boxed[i]
+	var stun = snap.get("stun", [])
+	for i in mini(stun.size(), sim.players.size()):
+		sim.players[i].stun = stun[i]
 	sim.penalties.clear()
 	for p in snap.penalties:
 		var pen := Sim.Penalty.new()
@@ -338,7 +436,8 @@ func _render_state() -> Dictionary:
 			out.players.append([p.pos, p])
 		out.puck = Vector2(sim.puck.pos)
 		return out
-	var rt := _local_time - SNAP_DELAY
+	# Render 90 ms behind the SERVER clock so a full buffer always exists.
+	var rt: float = _local_time + _snap_time_offset - SNAP_DELAY
 	var a: Dictionary = _snaps[0]
 	var b: Dictionary = _snaps[0]
 	for s in _snaps:
@@ -350,16 +449,31 @@ func _render_state() -> Dictionary:
 	if b.t < rt:
 		b = a
 	var f := 0.0 if b.t <= a.t else clampf((rt - a.t) / maxf(0.001, b.t - a.t), 0.0, 1.0)
-	for i in a.players.size():
-		var pa: Vector2 = Vector2(a.players[i][0], a.players[i][1])
-		var pb: Vector2 = Vector2(b.players[i][0], b.players[i][1])
+	var hs: int = sim.active[my_team]
+	for i in sim.players.size():
+		# players arrive flat: [x0,y0,x1,y1,...]
+		var idx := i * 2
+		if idx + 1 >= a.players.size():
+			break
+		var pa := Vector2(a.players[idx], a.players[idx + 1])
+		var pb := Vector2(b.players[idx], b.players[idx + 1]) if idx + 1 < b.players.size() else pa
 		var pos := pa.lerp(pb, f)
+		if mode == Mode.ONLINE and _ghost != null and i == hs:
+			var err: Vector2 = pos - _ghost.pos
+			if err.length() > 40.0:
+				_ghost.pos = pos       # teleport-level divergence: snap
+			else:
+				_ghost.pos += err * 0.2  # small drift: ease out over frames
+			pos = _ghost.pos
 		var p: Sim.Player = sim.players[i]
 		p.pos = pos
 		p.in_box = a.boxed[i] if i < a.boxed.size() else p.in_box
 		out.players.append([pos, p])
 	out.puck = Vector2(a.puck[0], a.puck[1]).lerp(Vector2(b.puck[0], b.puck[1]), f)
-	out.charge = b.charge
+	# charges are per team: the charge of MY team's active skater
+	var ch: Array = b.get("charges", [0.0, 0.0])
+	var ti: int = clampi(my_team, 0, ch.size() - 1)
+	out.charge = ch[ti]
 	return out
 
 # ---------------- drawing ----------------
@@ -553,7 +667,7 @@ func _draw_faceoff(puck_pos: Vector2) -> bool:
 		draw_circle(pp + Vector2(-2.5, -2.5), Sim.PUCK_R * 0.35, Color(1, 1, 1, 0.85))
 		return true
 	if sim.draw_t > 0.0:
-		var k: float = 1.0 - sim.draw_t / Sim.DRAW_WINDOW
+		var k: float = 1.0 - sim.draw_t / maxf(0.01, sim.draw_window)
 		draw_arc(Vector2.ZERO, 16.0 + 40.0 * k, 0, TAU, 40, Color(1, 1, 1, 0.8 * (1.0 - k)), 4.0)
 	return false
 

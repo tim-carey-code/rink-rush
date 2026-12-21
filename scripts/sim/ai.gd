@@ -5,6 +5,7 @@ extends RefCounted
 ## goalie -> hold the crease angle, freeze and clear.
 
 const REACTION := 0.3              # bots wait this long after a puck drop (human reaction time)
+const ROOKIE_SKILL := 0.75          # opponent bot strength in rookie mode (tuned: newbie 8-match probe GF 3.9 GA 4.2, shots 28-33 — winnable without being a walkover; 0.6 gave 8-0, 1.0 gave 1W-7L)
 
 var sim: Sim
 var human_slots: Array[int] = []   # slots receiving real input this match
@@ -25,6 +26,9 @@ func set_humans(slots: Array) -> void:
 	for s in slots:
 		human_slots.append(s)
 
+func _skill(p: Sim.Player) -> float:
+	return clampf(sim.bot_skill[p.team], 0.4, 1.0) if p.team < sim.bot_skill.size() else 1.0
+
 func _rising(slot: int, key: String, want: bool) -> bool:
 	var k := "%d_%s" % [slot, key]
 	var prev: bool = _edge.get(k, false)
@@ -40,7 +44,7 @@ func gather_inputs(dt: float) -> Array:
 		if not human_slots.has(p.slot):
 			if p.is_goalie:
 				_goalie(p, inp, dt)
-			elif sim.phase == Sim.Phase.PLAY and sim.play_t >= REACTION:
+			elif sim.phase == Sim.Phase.PLAY and sim.play_t >= REACTION / _skill(p):
 				_skater(p, inp, dt)
 		inputs[p.slot] = inp
 	return inputs
@@ -76,6 +80,11 @@ func _steer(target: Vector2, p: Sim.Player, avoid: bool) -> Dictionary:
 	return {"mx": v.x, "my": v.y}
 
 func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
+	var sk := _skill(p)
+	if sk < 1.0 and sim.rng.randf() > sk:
+		# Hesitation: rookie bots coast on some ticks, so they shoot, check
+		# and chase less overall instead of just aiming worse.
+		return
 	var mate := sim.teammate_of(p)
 	var opp_net := sim.opposite_net(p.team)
 	if sim.puck.carrier != p.slot:
@@ -91,12 +100,17 @@ func _skater(p: Sim.Player, inp: Dictionary, dt: float) -> void:
 		_carry_t[p.slot] = hold
 		var lane_open := _lane_clear(p.pos, opp_net, p.team)
 		var good_spot := dist_net < 560.0 and absf(p.pos.x) < Sim.GOAL_LINE_X - 40.0
-		if p.shooting or (good_spot and (lane_open or pressured or hold > 2.5)):
+		# Weaker bots need more settled possession before they pull the trigger.
+		if p.shooting or (good_spot and (lane_open or pressured or hold > 2.5 + (1.0 - sk) * 3.0)):
 			# Wind up and fire. Charge less when someone is closing in.
 			var want := 0.35 if pressured else 0.7
 			if p.charge < want:
 				inp.sh = true
 			var aim := (opp_net - p.pos).normalized()
+			if sk < 1.0:
+				# Spray: aim wanders off target in proportion to weakness.
+				aim.y += sim.rng.randf_range(-1.0, 1.0) * (1.0 - sk) * 1.1
+				aim = aim.normalized()
 			inp.ax = aim.x; inp.ay = aim.y
 			var keep := _steer(opp_net, p, true)
 			inp.mx = keep.mx * 0.4; inp.my = keep.my * 0.4
@@ -139,7 +153,7 @@ func _defend(p: Sim.Player, carrier: Sim.Player, inp: Dictionary) -> void:
 		var lead := carrier.pos + carrier.facing * 55.0
 		_merge(inp, _steer(lead, p, false))
 		var d := p.pos.distance_to(carrier.pos)
-		if d < 130.0 and sim.puck.carrier == carrier.slot and p.check_cd <= 0.0 and _path_clear(p, carrier):
+		if d < 130.0 * _skill(p) and sim.puck.carrier == carrier.slot and p.check_cd <= 0.0 and _path_clear(p, carrier):
 			inp.ck = not p.prev_ck   # tap, so the sim sees a fresh press
 	else:
 		# Cover the passing lane between puck and own net.
@@ -190,6 +204,7 @@ func _closest_to_puck() -> Array:
 	return out
 
 func _goalie(g: Sim.Player, inp: Dictionary, dt: float) -> void:
+	var sk := _skill(g)
 	if sim.puck.carrier == g.slot:
 		# Freeze, then clear to the teammate.
 		g.ai_hold_shoot -= dt
@@ -208,7 +223,8 @@ func _goalie(g: Sim.Player, inp: Dictionary, dt: float) -> void:
 	# A shot is coming: slide to where it will cross the goalie's line.
 	var pv := sim.puck.vel
 	var toward_net := pv.dot(net_center - sim.puck.pos) > 0.0
-	if sim.puck.carrier < 0 and pv.length() > 400.0 and toward_net and absf(pv.x) > 1.0 and sim.puck.flight_t > 0.15:
+	# Rookie goalies react to the puck on the way, not to the shot itself.
+	if sk >= 1.0 and sim.puck.carrier < 0 and pv.length() > 400.0 and toward_net and absf(pv.x) > 1.0 and sim.puck.flight_t > 0.15:
 		var t := (g.pos.x - sim.puck.pos.x) / pv.x
 		if t > 0.0 and t < 0.6:
 			var cross_y := sim.puck.pos.y + pv.y * t

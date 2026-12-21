@@ -136,11 +136,16 @@ var overtime := false
 var match_over := false
 var winner := -1            # -1 tie, else team index
 var active := [-1, -1]      # per team: slot of the human/AI-controlled skater
+# Per-team AI strength (1.0 = full-strength bots). Rookie mode lowers the
+# OPPONENT's team so new players get a fair first run; the human's own
+# teammate stays at full strength so the game still feels like hockey.
+var bot_skill := [1.0, 1.0]
 var events: Array[Dictionary] = []   # consumed by caller each tick
 # Faceoff draw. Hosts set auto_draw[team] = false for a team a human controls;
 # bot teams react after a random delay instead of reading SHOOT.
 var auto_draw := [true, true]
 var draw_t := 0.0                  # time left in the draw window (0 = no draw on)
+var draw_window := DRAW_WINDOW     # hosts widen this online to absorb ping
 var draw_slots := [-1, -1]         # the two centers taking the draw
 var draw_early := [false, false]   # jumped the drop: can't win this draw
 var _draw_react := [INF, INF]
@@ -286,6 +291,7 @@ func score_goal(team: int, scorer_slot: int) -> void:
 		events.append({"kind": "match_over", "winner": team})
 
 func _end_period() -> void:
+	draw_t = 0.0
 	if period >= PERIODS:
 		if score[0] == score[1]:
 			overtime = true
@@ -336,6 +342,7 @@ func call_penalty(team: int, p: Player, reason := "interference", victim := -1) 
 	whistle_stop()
 
 func whistle_stop() -> void:
+	draw_t = 0.0
 	if phase == Phase.PLAY:
 		phase = Phase.PENALTY_STOP
 		phase_t = PENALTY_STOP
@@ -364,9 +371,12 @@ func step(dt: float, inputs: Array) -> void:
 				play_t = 0.0
 				puck.pos = Vector2.ZERO
 				puck.vel = Vector2.ZERO
-				draw_t = DRAW_WINDOW
+				draw_t = draw_window
 				for t in 2:
-					_draw_react[t] = rng.randf_range(BOT_DRAW_MIN, BOT_DRAW_MAX) if auto_draw[t] else INF
+					# Weaker bots (rookie mode) react more slowly to the drop.
+					var skill := clampf(bot_skill[t], 0.4, 1.0)
+					_draw_react[t] = minf(rng.randf_range(BOT_DRAW_MIN, BOT_DRAW_MAX) / skill, draw_window - 0.05) \
+						if auto_draw[t] else INF
 				events.append({"kind": "drop"})
 			elif phase == Phase.GOAL_CELEB and phase_t <= 0.0:
 				begin_faceoff()
@@ -401,7 +411,7 @@ func _check_early_draw(inputs: Array) -> void:
 ## Resolves the draw and returns the inputs with the two centers held still.
 var _draw_held := {}
 func _draw_tick(dt: float, inputs: Array) -> Array:
-	var elapsed := DRAW_WINDOW - draw_t
+	var elapsed := draw_window - draw_t
 	draw_t = maxf(0.0, draw_t - dt)
 	puck.pos = Vector2.ZERO
 	puck.vel = Vector2.ZERO
@@ -410,7 +420,8 @@ func _draw_tick(dt: float, inputs: Array) -> Array:
 	var best := INF
 	for t in 2:
 		var s: int = draw_slots[t]
-		if s < 0 or players[s].in_box or draw_early[t]:
+		# A center knocked down by a check during the window can't take the draw.
+		if s < 0 or players[s].in_box or players[s].stun > 0.0 or draw_early[t]:
 			continue
 		var when := INF
 		if auto_draw[t]:
@@ -420,7 +431,8 @@ func _draw_tick(dt: float, inputs: Array) -> Array:
 			var inp: Dictionary = inputs[s] if s < inputs.size() else {}
 			if inp.get("sh", false) and not players[s].prev_sh:
 				when = elapsed + dt * 0.5   # pressed somewhere inside this tick
-		if when < best:
+		# Same-tick presses (two humans online) are a coin flip, not a team-0 win.
+		if when < best or (when == best and when < INF and rng.randf() < 0.5):
 			best = when
 			win = t
 	var out := inputs.duplicate()
@@ -569,6 +581,14 @@ func _player_tick(p: Player, inp: Dictionary, dt: float) -> void:
 				if (ps_press or sw_press) and active[p.team] == p.slot and not mate.in_box:
 					set_active(p.team, mate.slot)
 
+	# Movement integration is shared with the client-side prediction
+	# (match_view.gd): identical math keeps prediction drift bounded and
+	# lets snapshots correct it.
+	step_move(p, move, dt, aim)
+
+## Movement integration shared by step() and the client-side prediction:
+## windup slowdown, acceleration, facing and board constraint.
+func step_move(p: Player, move: Vector2, dt: float, aim := Vector2.ZERO) -> void:
 	# While winding up, carrier slows down (windup commitment)
 	if p.shooting and move.length() > 0.1:
 		move = move * 0.5

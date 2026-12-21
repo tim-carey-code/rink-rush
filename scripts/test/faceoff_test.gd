@@ -11,9 +11,10 @@ func check(ok: bool, msg: String) -> void:
 
 ## Plays one faceoff. press_at: seconds after the drop the human taps SHOOT
 ## (negative = during SET, i.e. early; INF = never). Returns the events seen.
-func run_draw(press_at: float, seed_: int) -> Dictionary:
+func run_draw(press_at: float, seed_: int, bot_skill := 1.0) -> Dictionary:
 	var sim := Sim.new()
 	sim.rng.seed = seed_
+	sim.bot_skill[1] = bot_skill
 	var ai := SimAI.new(sim)
 	sim.auto_draw[0] = false
 	var res := {"won": -1, "early": false, "loose": false, "poss": -1, "checks": 0, "charge": 0.0}
@@ -83,5 +84,67 @@ func _init() -> void:
 		for ev in s2.events:
 			if ev.kind == "draw_loose": loose = true
 	check(loose, "with no tap the puck squirts loose")
+	print("- two humans pressing in the same tick")
+	var wins := [0, 0]
+	for n in 60:
+		var sim := Sim.new()
+		sim.rng.seed = n
+		sim.auto_draw = [false, false]
+		var dropped := false
+		for k in 200:
+			var inputs := []
+			inputs.resize(sim.players.size())
+			for j in inputs.size(): inputs[j] = {}
+			if dropped:
+				inputs[sim.draw_slots[0]] = {"sh": true}
+				inputs[sim.draw_slots[1]] = {"sh": true}
+			sim.step(Sim.TICK, inputs)
+			var done := false
+			for ev in sim.events:
+				if ev.kind == "drop": dropped = true
+				if ev.kind == "draw_won":
+					wins[ev.team] += 1
+					done = true
+			if done: break
+	check(wins[0] > 15 and wins[1] > 15, "ties are split between the teams (%d / %d)" % wins)
+	print("- a whistle during the draw ends it")
+	var sw := Sim.new()
+	sw.auto_draw = [false, false]
+	for k in 200:
+		var inputs := []
+		inputs.resize(sw.players.size())
+		for j in inputs.size(): inputs[j] = {}
+		sw.step(Sim.TICK, inputs)
+		if sw.draw_t > 0.0:
+			sw.whistle_stop()
+			break
+	check(sw.draw_t == 0.0, "draw_t is cleared by whistle_stop")
+	print("- a knocked-down center can't take the draw")
+	var won_stunned := 0
+	for n in 20:
+		var sim := Sim.new()
+		sim.rng.seed = n
+		var ai := SimAI.new(sim)
+		sim.auto_draw[0] = false
+		for k in 200:
+			var inputs := ai.gather_inputs(Sim.TICK)
+			if sim.draw_t > 0.0:
+				sim.players[sim.draw_slots[0]].stun = 0.5
+				inputs[sim.draw_slots[0]] = {"sh": k % 2 == 0}
+			sim.step(Sim.TICK, inputs)
+			var done := false
+			for ev in sim.events:
+				if ev.kind == "draw_won":
+					if ev.team == 0: won_stunned += 1
+					done = true
+			if done: break
+	check(won_stunned == 0, "stunned center won %d/20" % won_stunned)
+	print("- rookie bots react more slowly")
+	var rw := 0
+	for n in 200:
+		var d := run_draw(0.32, n, 0.75)
+		if d.won == 0: rw += 1
+	print("    vs rookie bots, a 0.32 s reaction wins %d%%" % (rw / 2))
+	check(rw > 120, "rookie bots lose more draws (%d/200)" % rw)
 	print("== Done. failures=%d" % fails)
 	quit(1 if fails > 0 else 0)

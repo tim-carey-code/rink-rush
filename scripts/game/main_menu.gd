@@ -21,6 +21,9 @@ func _ready() -> void:
 	cfg.load("user://settings.cfg")
 	var url: String = cfg.get_value("net", "server", "ws://127.0.0.1:8787")
 	%ServerEdit.text = url
+	%RookieCheck.button_pressed = cfg.get_value("game", "rookie", true)
+	%RookieCheck.toggled.connect(_on_rookie_toggled)
+	get_tree().set_meta("rookie", %RookieCheck.button_pressed)
 	%PlayBots.grab_focus()
 	CrazySDK.set_gameplay(false)
 	_apply_platform()
@@ -64,8 +67,16 @@ func _save_server() -> void:
 	cfg.set_value("net", "server", %ServerEdit.text.strip_edges())
 	cfg.save("user://settings.cfg")
 
+func _on_rookie_toggled(on: bool) -> void:
+	get_tree().set_meta("rookie", on)
+	var cfg := ConfigFile.new()
+	cfg.load("user://settings.cfg")
+	cfg.set_value("game", "rookie", on)
+	cfg.save("user://settings.cfg")
+
 func _on_play_bots() -> void:
 	get_tree().set_meta("match_mode", "local")
+	get_tree().set_meta("rookie", %RookieCheck.button_pressed)
 	get_tree().change_scene_to_file("res://scenes/match.tscn")
 
 func _on_create_room() -> void:
@@ -172,6 +183,22 @@ func _make_theme() -> Theme:
 	t.set_color("font_color", "QuietButton", MUTED)
 	t.set_stylebox("normal", "QuietButton", _box(Color.TRANSPARENT))
 	t.set_stylebox("hover", "QuietButton", _box(Color(1, 1, 1, 0.08)))
+	# Rookie toggle: a plain row with a switch, not a button box.
+	var flat := _box(Color.TRANSPARENT)
+	flat.content_margin_left = 2
+	t.set_font("font", "CheckButton", BODY_FONT)
+	t.set_font_size("font_size", "CheckButton", 22)
+	t.set_color("font_color", "CheckButton", MUTED)
+	t.set_color("font_hover_color", "CheckButton", ICE)
+	t.set_color("font_pressed_color", "CheckButton", ICE)
+	t.set_color("font_hover_pressed_color", "CheckButton", Color.WHITE)
+	t.set_color("font_focus_color", "CheckButton", ICE)
+	for st in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		t.set_stylebox(st, "CheckButton", flat)
+	# Switch turns goal-light gold when on.
+	t.set_icon("checked", "CheckButton", _switch_icon(true))
+	t.set_icon("unchecked", "CheckButton", _switch_icon(false))
+	t.set_stylebox("focus", "CheckButton", _box(Color.TRANSPARENT, GOLD, 2, 6))
 	# Text fields
 	t.set_font("font", "LineEdit", TITLE_FONT)
 	t.set_font_size("font_size", "LineEdit", 20)
@@ -205,6 +232,31 @@ func _make_theme() -> Theme:
 	t.set_font_size("font_size", "Key", 15)
 	t.set_color("font_color", "Key", NAVY_DEEP)
 	return t
+
+## A 48x26 toggle switch drawn from signed distances (anti-aliased edges).
+func _switch_icon(on: bool) -> ImageTexture:
+	var w := 48
+	var h := 26
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	var track := GOLD if on else Color(MUTED, 0.35)
+	var knob_c := Vector2(w - h * 0.5, h * 0.5) if on else Vector2(h * 0.5, h * 0.5)
+	for y in h:
+		for x in w:
+			var p := Vector2(x + 0.5, y + 0.5)
+			# capsule distance
+			var cx := clampf(p.x, h * 0.5, w - h * 0.5)
+			var d_track := p.distance_to(Vector2(cx, h * 0.5)) - h * 0.5
+			var d_knob := p.distance_to(knob_c) - (h * 0.5 - 3.0)
+			var c := Color(0, 0, 0, 0)
+			var a_t := clampf(0.5 - d_track, 0.0, 1.0)
+			if a_t > 0.0:
+				c = Color(track, track.a * a_t)
+			var a_k := clampf(0.5 - d_knob, 0.0, 1.0)
+			if a_k > 0.0:
+				var kc := NAVY_DEEP if on else ICE
+				c = c.blend(Color(kc, a_k))
+			img.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(img)
 
 # ---------------- controls panel ----------------
 

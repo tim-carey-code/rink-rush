@@ -31,21 +31,28 @@ text = "Two-on-two arcade hockey against the bots."
 [node name="Buttons" type="VBoxContainer" parent="."]
 layout_mode = 0
 offset_left = 76.0
-offset_top = 366.0
+offset_top = 360.0
 offset_right = 500.0
-offset_bottom = 690.0
-theme_override_constants/separation = 12
+offset_bottom = 632.0
+theme_override_constants/separation = 10
 
 [node name="PlayBots" type="Button" parent="Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 76)
+custom_minimum_size = Vector2(0, 72)
 layout_mode = 2
 theme_type_variation = &"PrimaryButton"
 text = "Play vs bots"
 
+[node name="RookieCheck" type="CheckButton" parent="Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+button_pressed = true
+text = "Rookie bots (easier opponents)"
+
 [node name="CreateRoom" type="Button" parent="Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
 text = "Create online room"
 
@@ -55,29 +62,32 @@ theme_override_constants/separation = 10
 
 [node name="CodeEdit" type="LineEdit" parent="Buttons/JoinRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(170, 50)
+custom_minimum_size = Vector2(170, 46)
 layout_mode = 2
 placeholder_text = "Room code"
 max_length = 6
 
 [node name="JoinRoom" type="Button" parent="Buttons/JoinRow"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 50)
+custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
 size_flags_horizontal = 3
 text = "Join room"
 
 [node name="ServerEdit" type="LineEdit" parent="Buttons"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 38)
+custom_minimum_size = Vector2(0, 34)
 layout_mode = 2
 theme_type_variation = &"SmallEdit"
 placeholder_text = "Server address (ws://...)"
 
-[node name="Quit" type="Button" parent="Buttons"]
+[node name="Quit" type="Button" parent="."]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(0, 40)
-layout_mode = 2
+layout_mode = 0
+offset_left = 62.0
+offset_top = 676.0
+offset_right = 152.0
+offset_bottom = 712.0
 theme_type_variation = &"QuietButton"
 text = "Quit"
 
@@ -85,9 +95,9 @@ text = "Quit"
 unique_name_in_owner = true
 layout_mode = 0
 offset_left = 76.0
-offset_top = 676.0
+offset_top = 638.0
 offset_right = 600.0
-offset_bottom = 712.0
+offset_bottom = 672.0
 theme_type_variation = &"Tagline"
 vertical_alignment = 1
 
