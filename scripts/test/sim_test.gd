@@ -71,9 +71,13 @@ func test_skating() -> void:
 	check(p.vel.length() > 380.0, "skater reaches high speed (v=%.0f)" % p.vel.length())
 	check(p.pos.x > -520.0, "skater travels right")
 	inp[0].mx = 0.0
-	for i in 30:
+	# Ice carries you: releasing the stick glides instead of braking dead.
+	for i in 18:
 		sim.step(Sim.TICK, inp)
-	check(p.vel.length() < 120.0, "quick stop (v=%.0f)" % p.vel.length())
+	check(p.vel.length() > 180.0, "releasing the stick glides (v=%.0f after 0.6 s)" % p.vel.length())
+	for i in 42:
+		sim.step(Sim.TICK, inp)
+	check(p.vel.length() < 60.0, "glide peters out (v=%.0f after 2.0 s)" % p.vel.length())
 
 func test_shot_goal() -> void:
 	print("- shot into empty net")
@@ -169,7 +173,7 @@ func test_interference() -> void:
 	check(team0_skaters == 1, "team plays a skater down")
 
 func test_check_carrier() -> void:
-	print("- check on carrier = legal poke")
+	print("- body check on carrier is legal")
 	var sim := Sim.new()
 	sim.phase = Sim.Phase.PLAY
 	var a := sim.players[0]      # carrier
@@ -181,8 +185,7 @@ func test_check_carrier() -> void:
 	b.facing = Vector2.LEFT
 	b.vel = Vector2(-300, 0)
 	b.check_cd = 0.0
-	var inp := _mk_inputs(sim.players.size())
-	var poke := false
+	var knocked := false
 	var pen := false
 	var ai := SimAI.new(sim)
 	ai.set_human(0)
@@ -192,13 +195,13 @@ func test_check_carrier() -> void:
 		inputs[2].ck = true
 		sim.step(Sim.TICK, inputs)
 		for e in sim.events:
-			if e.kind == "poke":
-				poke = true
+			if e.kind == "hit" and e.slot == b.slot and e.victim == a.slot and e.carrier:
+				knocked = sim.puck.carrier != a.slot
 			if e.kind == "penalty":
 				pen = true
-		if poke:
+		if knocked:
 			break
-	check(poke, "check knocks puck loose")
+	check(knocked, "check knocks puck loose")
 	check(not pen, "no penalty for checking the carrier")
 
 func test_match_flow() -> void:

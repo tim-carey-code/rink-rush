@@ -28,8 +28,11 @@ const GOALIE_R := 26.0
 const SKATE_ACCEL := 2300.0
 const SKATE_MAX := 440.0
 const CARRY_MAX := 420.0
-const STOP_DECEL := 1300.0       # extra decel when no input (quick stops)
-const TURN_GRIP := 7.0           # how fast velocity swings toward the stick direction
+const STOP_DECEL := 200.0        # glide-out when the stick releases (ice carries you)
+const BRAKE_DECEL := 1150.0      # hockey stop: stick hard against the motion
+const TURN_GRIP := 6.0           # base turn rate; scaled down with speed so
+                                 # fast skaters carve wide arcs instead of
+                                 # pivoting like a runner
 const ROLL_FRICTION := 220.0     # passive decel while gliding
 const CHECK_SPEED := 820.0
 const CHECK_ACCEL := 5200.0
@@ -90,6 +93,7 @@ class Player:
 	var in_box := false    # serving a penalty
 	var box_t := 0.0
 	var ai_hold_shoot := 0.0  # internal AI windup timer
+	var pushing := false      # stick pressed: skates digging in (stride anim)
 	var prev_sh := false
 	var prev_ps := false
 	var prev_ck := false
@@ -482,6 +486,10 @@ func step_move(p: Player, move: Vector2, dt: float, aim := Vector2.ZERO) -> void
 	if p.shooting and move.length() > 0.1:
 		move = move * 0.5
 
+	# Are the skates digging in? Drives the stride animation (gliding coasters
+	# hold a glide pose instead of flailing their legs).
+	p.pushing = move.length() > 0.05
+
 	# Acceleration
 	var accel := SKATE_ACCEL
 	var vmax := SKATE_MAX
@@ -494,11 +502,17 @@ func step_move(p: Player, move: Vector2, dt: float, aim := Vector2.ZERO) -> void
 		# The burst drives along the check direction regardless of stick input.
 		p.vel = p.vel.move_toward(p.check_dir * CHECK_SPEED, CHECK_ACCEL * dt)
 	elif move.length() > 0.05:
-		# Turn the existing speed toward the stick (skates bite), then accelerate.
+		# Hockey stop first: the stick hard against the motion brakes instead of
+		# pivoting (checked before the grip lerp so it can't flip the velocity).
 		var spd := p.vel.length()
-		if spd > 1.0:
+		if spd > 140.0 and move.dot(p.vel) < -0.55 * spd:
+			p.vel = p.vel.move_toward(Vector2.ZERO, BRAKE_DECEL * dt)
+		elif spd > 1.0:
+			# Turn the existing speed toward the stick (skates bite).
 			var want := move.normalized() * spd
-			p.vel = p.vel.lerp(want, minf(1.0, TURN_GRIP * dt))
+			# Less bite at speed: a fast skater carves a wide arc, a slow one pivots.
+			var grip := TURN_GRIP * (1.0 - 0.45 * minf(spd / vmax, 1.0))
+			p.vel = p.vel.lerp(want, minf(1.0, grip * dt))
 		p.vel += move * accel * dt
 		p.vel = p.vel.limit_length(vmax)
 	else:
