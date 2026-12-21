@@ -169,6 +169,7 @@ func _physics_process(_dt: float) -> void:
 		_human_slot = me
 		var it: Dictionary = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
 		net.latest_intent = it
+		# Only faceoffs get the SHOOT tap hold; everywhere else taps go out as-is.
 		net.faceoff_active = sim.phase == Sim.Phase.FACEOFF_WAIT or sim.draw_t > 0.0
 		_predict(me, it, get_physics_process_delta_time())
 		# quick rematch
@@ -404,7 +405,8 @@ func _on_snapshot(snap: Dictionary) -> void:
 	sim.phase = snap.phase
 	sim.phase_t = snap.phase_t
 	sim.draw_t = snap.get("draw_t", 0.0)
-	sim.draw_window = snap.get("draw_window", Sim.DRAW_WINDOW)
+	if net != null:
+		sim.draw_window = net.draw_window    # from the one-time start event
 	sim.overtime = snap.overtime
 	sim.match_over = snap.match_over
 	sim.winner = snap.winner

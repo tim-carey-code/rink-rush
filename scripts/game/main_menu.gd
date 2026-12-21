@@ -82,8 +82,7 @@ func _on_play_bots() -> void:
 func _on_create_room() -> void:
 	_save_server()
 	get_tree().set_meta("match_mode", "online")
-	status.remove_theme_color_override("font_color")
-	status.text = "Connecting..."
+	_set_status("Connecting...")
 	var net := get_tree().root.get_node("Net")
 	net.join(%ServerEdit.text.strip_edges())
 	net.c2s_hello.rpc_id(1, "Host", "")
@@ -95,8 +94,7 @@ func _on_create_room() -> void:
 func _on_join_room() -> void:
 	_save_server()
 	get_tree().set_meta("match_mode", "online")
-	status.remove_theme_color_override("font_color")
-	status.text = "Connecting..."
+	_set_status("Connecting...")
 	var net := get_tree().root.get_node("Net")
 	net.join(%ServerEdit.text.strip_edges())
 	await get_tree().create_timer(0.6).timeout
@@ -105,18 +103,25 @@ func _on_join_room() -> void:
 	if net.my_slot < 0:
 		net.c2s_hello.rpc_id(1, "Guest", %CodeEdit.text.strip_edges().to_upper())
 
+## Sets the status line. Only errors/room codes pass a colour; any other
+## message drops a previous override so it can't stay red after a failure.
+func _set_status(txt: String, col := Color(0, 0, 0, 0)) -> void:
+	status.text = txt
+	if col.a > 0.0:
+		status.add_theme_color_override("font_color", col)
+	else:
+		status.remove_theme_color_override("font_color")
+
 func _on_room(info: Dictionary) -> void:
 	if info.state == "waiting":
-		status.text = "ROOM CODE: %s  —  share it with your friend!" % info.code
-		status.add_theme_color_override("font_color", GOLD)
+		_set_status("ROOM CODE: %s  —  share it with your friend!" % info.code, GOLD)
 	else:
-		status.text = "Opponent found! Starting..."
+		_set_status("Opponent found! Starting...")
 		get_tree().set_meta("match_mode", "online")
 		get_tree().change_scene_to_file.call_deferred("res://scenes/match.tscn")
 
 func _on_fail(msg: String) -> void:
-	status.text = "FAILED: %s" % msg
-	status.add_theme_color_override("font_color", Color("ff7c5c"))
+	_set_status("FAILED: %s" % msg, Color("ff7c5c"))
 
 func _on_opponent(state: String) -> void:
 	match state:
@@ -124,7 +129,7 @@ func _on_opponent(state: String) -> void:
 			get_tree().set_meta("match_mode", "online")
 			get_tree().change_scene_to_file("res://scenes/match.tscn")
 		"opponent_left":
-			status.text = "Opponent left. Room still open: waiting for a new player..."
+			_set_status("Opponent left. Room still open: waiting for a new player...")
 			get_tree().set_meta("match_mode", "online")
 
 func _on_event(e: Dictionary) -> void:
