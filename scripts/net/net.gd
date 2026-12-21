@@ -24,6 +24,22 @@ var PORT := 8787
 var rooms := {}                                # code -> room dict
 
 const MAX_TICK_AHEAD := 5
+# The faceoff draw window online: reaction + round trip + snapshot delay has to
+# fit, or players on 200 ms ping mostly see the puck squirt loose.
+const ONLINE_DRAW_WINDOW := 1.0
+# Inputs go out on the unreliable channel as levels, so a very short SHOOT tap
+# could fall between packets. At faceoffs (where a tap is the whole point) a
+# fresh press is held for at least this long. Outside faceoffs taps go out
+# untouched so quick tap shots keep their local-game charge and rapid taps
+# are never merged.
+const SHOOT_TAP_HOLD := 0.12
+var _sh_was := false
+var _sh_hold_until := 0.0
+## Set by the match view each frame from the snapshot-synced sim: true while
+## the faceoff is being set up or the draw window is open.
+var faceoff_active := false
+## Draw window length for this match, delivered once in the `start` event.
+var draw_window := Sim.DRAW_WINDOW
 
 func _ready() -> void:
 	is_server = role == "server"
@@ -86,7 +102,22 @@ func _physics_process(_dt: float) -> void:
 		return
 	if multiplayer.multiplayer_peer == null or multiplayer.multiplayer_peer.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
 		return
-	c2s_input.rpc(latest_intent)
+	c2s_input.rpc(_apply_shoot_hold(latest_intent, Time.get_ticks_msec() / 1000.0))
+
+## Faceoff-only SHOOT tap hold (see SHOOT_TAP_HOLD); a no-op outside faceoffs.
+func _apply_shoot_hold(it: Dictionary, now: float) -> Dictionary:
+	var sh: bool = it.get("sh", false)
+	if not faceoff_active:
+		_sh_was = sh
+		_sh_hold_until = 0.0
+		return it
+	if sh and not _sh_was:
+		_sh_hold_until = now + SHOOT_TAP_HOLD
+	_sh_was = sh
+	if not sh and now < _sh_hold_until:
+		it = it.duplicate()
+		it["sh"] = true
+	return it
 
 # ================= SERVER SIDE =================
 
@@ -172,12 +203,19 @@ func _room_hello(room: Dictionary) -> void:
 
 func _start_match(room: Dictionary) -> void:
 	room.sim = Sim.new()
+	_human_draws(room)
 	room.rematch = {}
 	room.intents = {}
 	room.state = "playing"
-	var e := {"kind": "start", "names": room.names.values()}
+	var e := {"kind": "start", "names": room.names.values(), "draw_window": room.sim.draw_window}
 	broadcast_event(room, e)
 	print("[server] room %s match started" % room.code)
+
+## Teams with a human take faceoffs with the SHOOT button; bot teams react on their own.
+func _human_draws(room: Dictionary) -> void:
+	for id in room.teams:
+		room.sim.auto_draw[room.teams[id]] = false
+	room.sim.draw_window = ONLINE_DRAW_WINDOW
 
 @rpc("any_peer", "call_remote", "unreliable")
 func c2s_input(intent: Dictionary) -> void:
@@ -215,9 +253,10 @@ func c2s_rematch() -> void:
 	room.rematch[id] = true
 	if room.rematch.size() >= room.peers.size():
 		room.sim = Sim.new()
+		_human_draws(room)
 		room.rematch = {}
 		room.state = "playing"
-		broadcast_event(room, {"kind": "restart"})
+		broadcast_event(room, {"kind": "restart", "draw_window": room.sim.draw_window})
 		print("[server] room %s rematch" % room.code)
 	else:
 		broadcast_event(room, {"kind": "rematch_request"})
@@ -267,8 +306,10 @@ func broadcast_snapshot(room: Dictionary) -> void:
 		pos.append(p.pos.y)
 	var charges := [sim.players[sim.active[0]].charge, sim.players[sim.active[1]].charge]
 	var boxed := []
+	var stun := PackedFloat32Array()
 	for p in sim.players:
 		boxed.append(p.in_box)
+		stun.append(p.stun)
 	var pens := []
 	for pen in sim.penalties:
 		pens.append({"team": pen.team, "slot": pen.slot, "time_left": pen.time_left})
@@ -283,11 +324,13 @@ func broadcast_snapshot(room: Dictionary) -> void:
 		"period": sim.period,
 		"phase": sim.phase,
 		"phase_t": sim.phase_t,
+		"draw_t": sim.draw_t,
 		"overtime": sim.overtime,
 		"match_over": sim.match_over,
 		"winner": sim.winner,
 		"active": [sim.active[0], sim.active[1]],
 		"boxed": boxed,
+		"stun": stun,            # per slot, seconds left (checks, lost faceoffs)
 		"penalties": pens,
 		"charges": charges,      # [team0 active charge, team1 active charge]
 	}
@@ -316,6 +359,9 @@ func s2c_snap(snap: Dictionary) -> void:
 func s2c_event(e: Dictionary) -> void:
 	match e.kind:
 		"start", "restart":
+			# Fixed for the whole match, so it travels here rather than in
+			# every snapshot. A missing field (older server) keeps the default.
+			draw_window = float(e.get("draw_window", Sim.DRAW_WINDOW))
 			opponent_state.emit("match_start")
 		"opponent_left":
 			opponent_state.emit("opponent_left")

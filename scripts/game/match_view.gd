@@ -13,6 +13,9 @@ const BLUE_LINE := Color("3a6fd8")
 const VIEW_W := 1280.0
 const VIEW_H := 720.0
 const SNAP_DELAY := 0.09    # interpolation buffer (seconds)
+const DRAW_GOLD := Color("ffd85c")
+const HUD_FONT := preload("res://assets/fonts/RussoOne-Regular.ttf")
+const BODY_FONT := preload("res://assets/fonts/BarlowCondensed-SemiBold.ttf")
 
 # Player sprite sheets (tools/make_player_sprites.py). Each frame is 192 px =
 # 96 world units, faces +x, and is centred on the player.
@@ -71,6 +74,7 @@ func setup_local(rookie := false) -> void:
 		sim.bot_skill[1] = SimAI.ROOKIE_SKILL
 	ai = SimAI.new(sim)
 	ai.set_human(sim.active[0])
+	sim.auto_draw[my_team] = false
 
 func setup_online(net_client: Node, team: int) -> void:
 	mode = Mode.ONLINE
@@ -106,6 +110,7 @@ func _process(delta: float) -> void:
 	_shake = maxf(0.0, _shake - delta * 3.0)
 	if _banner_t > 0.0:
 		_banner_t -= delta
+	_draw_msg_t = maxf(0.0, _draw_msg_t - delta)
 	for a in _anim.values():
 		for k in ["shot", "check", "down", "save"]:
 			a[k] = maxf(0.0, a[k] - delta)
@@ -164,6 +169,8 @@ func _physics_process(_dt: float) -> void:
 		_human_slot = me
 		var it: Dictionary = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
 		net.latest_intent = it
+		# Only faceoffs get the SHOOT tap hold; everywhere else taps go out as-is.
+		net.faceoff_active = sim.phase == Sim.Phase.FACEOFF_WAIT or sim.draw_t > 0.0
 		_predict(me, it, get_physics_process_delta_time())
 		# quick rematch
 		if sim.match_over and Input.is_action_just_pressed("pass"):
@@ -186,9 +193,10 @@ func _predict(me: int, it: Dictionary, dt: float) -> void:
 	# shot windup locally because it is immediate feedback.
 	_ghost.stun = auth.stun
 	_ghost.in_box = auth.in_box
-	if sim.phase != Sim.Phase.PLAY:
-		# Stoppages freeze the server sim; pin the ghost so the skater does
-		# not visibly skate during faceoffs and celebrations.
+	if sim.phase != Sim.Phase.PLAY or sim.draw_t > 0.0:
+		# Stoppages freeze the server sim, and the server holds both centers
+		# during the faceoff draw; pin the ghost so the skater does not skate
+		# and rubber-band back.
 		_ghost.pos = auth.pos
 		_ghost.vel = auth.vel
 		_ghost_shot_armed = it.get("sh", false)
@@ -213,6 +221,8 @@ func _predict(me: int, it: Dictionary, dt: float) -> void:
 	var move := Vector2(it.get("mx", 0.0), it.get("my", 0.0))
 	if move.length() > 1.0:
 		move = move.normalized()
+	if _ghost.stun > 0.0:
+		move = Vector2.ZERO   # checked or beaten on the draw: the server holds us too
 	var aim := Vector2(it.get("ax", 0.0), it.get("ay", 0.0))
 	sim.step_move(_ghost, move, dt, aim)
 
@@ -225,7 +235,7 @@ func _rematch() -> void:
 	if CrazySDK.ad_in_progress:
 		return
 	CrazySDK.request_midgame(func():
-		setup_local()
+		setup_local(get_tree().get_meta("rookie", false))
 		_over = false
 		CrazySDK.set_gameplay(true))
 
@@ -316,6 +326,17 @@ func _handle_event(e: Dictionary) -> void:
 				_set_sub("Back to full strength.", 2.0)
 		"drop":
 			Sfx.play("drop", -4.0)
+		"draw_early":
+			if e.team == my_team:
+				_set_draw_msg("Too early! Wait for the puck to hit the ice.", Color("ff9c5c"), 1.6)
+		"draw_won":
+			Sfx.play("pass", -5.0, 1.15)
+			_anim_of(e.slot).shot = 0.18
+			if e.team == my_team:
+				_draws_won += 1
+				_set_draw_msg("You won the draw!", Color("7fe07f"), 1.1)
+			else:
+				_set_draw_msg("Lost the draw", Color(1, 1, 1, 0.75), 1.0)
 		"period":
 			Sfx.play("buzzer", -2.0)
 			_set_banner("PERIOD %d" % e.period, Color.WHITE, 1.6)
@@ -383,12 +404,18 @@ func _on_snapshot(snap: Dictionary) -> void:
 	sim.period = snap.period
 	sim.phase = snap.phase
 	sim.phase_t = snap.phase_t
+	sim.draw_t = snap.get("draw_t", 0.0)
+	if net != null:
+		sim.draw_window = net.draw_window    # from the one-time start event
 	sim.overtime = snap.overtime
 	sim.match_over = snap.match_over
 	sim.winner = snap.winner
 	sim.active = [snap.active[0], snap.active[1]]
 	for i in snap.boxed.size():
 		sim.players[i].in_box = snap.boxed[i]
+	var stun = snap.get("stun", [])
+	for i in mini(stun.size(), sim.players.size()):
+		sim.players[i].stun = stun[i]
 	sim.penalties.clear()
 	for p in snap.penalties:
 		var pen := Sim.Penalty.new()
@@ -469,7 +496,8 @@ func _draw() -> void:
 		if p.in_box:
 			continue   # shown in the HUD instead (the box is off-screen)
 		_draw_player(pos, p, p.slot == hs, st.charge if p.slot == hs else 0.0)
-	_draw_puck(st.puck, st.players)
+	if not _draw_faceoff(st.puck):
+		_draw_puck(st.puck, st.players)
 	if _flash > 0.0:
 		draw_rect(Rect2(Vector2(-1050, -560), Vector2(2100, 1120)), Color(1, 1, 1, 0.35 * _flash))
 	# shake by offsetting? Node2D has no offset in _draw; apply via position
@@ -488,6 +516,7 @@ func _draw_rink() -> void:
 	for sx in [-1.0, 1.0]:
 		draw_line(Vector2(sx * 460.0, -hh + 8), Vector2(sx * 460.0, hh - 8), Color(BLUE_LINE, 0.7), 6.0)
 	# faceoff circles + dots
+	draw_arc(Vector2.ZERO, 105.0, 0, TAU, 48, Color(BLUE_LINE, 0.65), 4.0)
 	draw_circle(Vector2.ZERO, 7.0, RED_LINE)
 	for sx in [-1.0, 1.0]:
 		for sy in [-1.0, 1.0]:
@@ -625,6 +654,26 @@ func _draw_puck(pos: Vector2, players: Array) -> void:
 	draw_circle(pos, Sim.PUCK_R, Color("111111"))
 	draw_circle(pos + Vector2(-2.5, -2.5), Sim.PUCK_R * 0.3, Color(1, 1, 1, 0.6 if carried else 0.85))
 
+## Faceoff: the ref holds the puck over the dot, a ring closes in during SET,
+## and flashes when the puck hits the ice. Returns true if it drew the puck.
+func _draw_faceoff(puck_pos: Vector2) -> bool:
+	if sim.phase == Sim.Phase.FACEOFF_WAIT:
+		var setting: bool = sim.phase_t <= Sim.FACEOFF_SET
+		var k: float = clampf(sim.phase_t / Sim.FACEOFF_SET, 0.0, 1.0) if setting else 1.0
+		if setting:
+			draw_arc(Vector2.ZERO, 14.0 + 70.0 * k, 0, TAU, 40, Color(DRAW_GOLD, 0.35 + 0.5 * (1.0 - k)), 5.0)
+		# puck held above the ice: shadow on the dot, puck lifted toward the camera
+		var lift := 30.0 if not setting else 30.0 * k + 6.0
+		draw_circle(Vector2(2, 2), Sim.PUCK_R * (0.7 + 0.3 * (1.0 - lift / 36.0)), Color(0, 0, 0, 0.22))
+		var pp := Vector2(0, -lift)
+		draw_circle(pp, Sim.PUCK_R * 1.15, Color("111111"))
+		draw_circle(pp + Vector2(-2.5, -2.5), Sim.PUCK_R * 0.35, Color(1, 1, 1, 0.85))
+		return true
+	if sim.draw_t > 0.0:
+		var k: float = 1.0 - sim.draw_t / maxf(0.01, sim.draw_window)
+		draw_arc(Vector2.ZERO, 16.0 + 40.0 * k, 0, TAU, 40, Color(1, 1, 1, 0.8 * (1.0 - k)), 4.0)
+	return false
+
 # ---------------- HUD ----------------
 
 var lbl_score: Label
@@ -632,6 +681,12 @@ var lbl_clock: Label
 var lbl_period: Label
 var banner: Label
 var lbl_hint: Label
+var lbl_draw: Label
+var lbl_menu: Label
+var _draw_msg := ""
+var _draw_msg_t := 0.0
+var _draw_msg_col := Color.WHITE
+var _draws_won := 0        # stop explaining the faceoff once the player has the hang of it
 var sub_label: Label
 var pp_label: Label
 
@@ -644,25 +699,36 @@ func _build_hud() -> void:
 	lbl_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_clock.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	lbl_period = _mk_label(Vector2(10, 10), 20, Color(1, 1, 1, 0.85))
-	pp_label = _mk_label(Vector2(0, 92), 18, Color("ff9c5c"))
+	pp_label = _mk_label(Vector2(0, 92), 18, Color("ff9c5c"), true)
 	pp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pp_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	banner = _mk_label(Vector2(0, 250), 64, Color.WHITE)
 	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	banner.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	sub_label = _mk_label(Vector2(0, 335), 22, Color.WHITE)
+	sub_label = _mk_label(Vector2(0, 335), 22, Color.WHITE, true)
 	sub_label.size.y = 70
 	sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	sub_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	lbl_hint = _mk_label(Vector2(0, 682), 18, Color(1, 1, 1, 0.8))
+	lbl_draw = _mk_label(Vector2(0, 452), 24, Color.WHITE, true)
+	lbl_draw.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	# Controls are taught on the menu; in play this line only appears when the
+	# match is over (rematch prompt), so the bottom of the screen stays still.
+	lbl_hint = _mk_label(Vector2(0, 676), 20, Color(1, 1, 1, 0.85), true)
 	lbl_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lbl_hint.text = ""
+	if not CrazySDK.wants_touch_controls():
+		lbl_menu = _mk_label(Vector2(VIEW_W - 170, 12), 16, Color(1, 1, 1, 0.45), true)
+		lbl_menu.size.x = 160
+		lbl_menu.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		lbl_menu.text = "M  menu"
 	_build_touch()
 
-func _mk_label(pos: Vector2, size: int, col: Color) -> Label:
+## body = true uses the condensed text face for sentences; headings use Russo One.
+func _mk_label(pos: Vector2, size: int, col: Color, body := false) -> Label:
 	var l := Label.new()
 	var ls := LabelSettings.new()
-	ls.font_size = size
+	ls.font = BODY_FONT if body else HUD_FONT
+	ls.font_size = size + (4 if body else 0)
 	ls.font_color = col
 	ls.outline_size = 8
 	ls.outline_color = Color(0, 0, 0, 0.85)
@@ -690,31 +756,37 @@ func _update_hud() -> void:
 	pp_label.text = pp
 	banner.text = _banner if _banner_t > 0.0 else ""
 	sub_label.text = _sub if _sub_t > 0.0 else ""
-	lbl_hint.text = _context_hint()
+	lbl_hint.text = _end_hint()
 	banner.label_settings.font_color = _banner_col
-	if sim.phase == Sim.Phase.FACEOFF_WAIT:
-		banner.text = "READY..." if _banner_t <= 0.0 else _banner
-		if _banner_t <= 0.0:
-			banner.label_settings.font_color = Color.WHITE
+	if sim.phase == Sim.Phase.FACEOFF_WAIT and _banner_t <= 0.0:
+		var setting: bool = sim.phase_t <= Sim.FACEOFF_SET
+		banner.text = "SET" if setting else "FACEOFF"
+		banner.label_settings.font_color = DRAW_GOLD if setting else Color.WHITE
+	_update_draw_label()
 
-## What the two main buttons do right now.
-func _context_hint() -> String:
-	if sim.match_over:
-		return "E / B: %s   ·   M: menu" % ("vote rematch" if mode == Mode.ONLINE else "rematch")
-	var me: int = sim.active[my_team]
-	if me < 0:
+func _update_draw_label() -> void:
+	if _draw_msg_t > 0.0:
+		lbl_draw.text = _draw_msg
+		lbl_draw.label_settings.font_color = _draw_msg_col
+	elif sim.phase == Sim.Phase.FACEOFF_WAIT and _draws_won < 2 and not sim.match_over:
+		var key := "SHOOT" if CrazySDK.wants_touch_controls() else "SPACE"
+		lbl_draw.text = "Tap %s the moment the puck drops to win the draw" % key
+		lbl_draw.label_settings.font_color = Color(1, 1, 1, 0.9)
+	else:
+		lbl_draw.text = ""
+
+func _set_draw_msg(txt: String, col: Color, t: float) -> void:
+	_draw_msg = txt
+	_draw_msg_col = col
+	_draw_msg_t = t
+
+## Shown only once the match is over.
+func _end_hint() -> String:
+	if not sim.match_over:
 		return ""
-	var p: Sim.Player = sim.players[me]
-	var mate := sim.teammate_of(p)
-	if sim.puck.carrier == me:
-		return "SPACE: hold to charge, release to SHOOT      E: PASS      (aim with WASD or the mouse)"
-	if sim.puck.carrier == mate.slot:
-		return "SPACE or E: CALL FOR THE PASS      WASD: get open"
-	var opp_has := sim.puck.carrier >= 0 and sim.players[sim.puck.carrier].team != my_team \
-		and not sim.players[sim.puck.carrier].is_goalie
-	if opp_has:
-		return "SPACE: BODY-CHECK the puck carrier (yellow ring)      E: switch skater      skate into the puck to poke it"
-	return "Skate to the loose puck to pick it up      E: switch skater"
+	if CrazySDK.wants_touch_controls():
+		return "Tap PASS for a %s" % ("rematch vote" if mode == Mode.ONLINE else "rematch")
+	return "Press E for a %s, or M for the menu" % ("rematch vote" if mode == Mode.ONLINE else "rematch")
 
 # ---------------- touch ----------------
 

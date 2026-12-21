@@ -50,7 +50,7 @@ func _try_hello() -> void:
 		var f := FileAccess.open("res://.room_code", FileAccess.READ)
 		if f:
 			code = f.get_line().strip_edges()
-		print("[%s] joining with code %r" % [role, code])
+		print("[%s] joining with code %s" % [role, code])
 		net.c2s_hello.rpc_id(1, "Joiner", code)
 
 func _on_opp(state: String) -> void:

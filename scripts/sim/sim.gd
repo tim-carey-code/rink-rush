@@ -72,7 +72,12 @@ const GOALIE_MAX := 330.0
 const PERIOD_LEN := 60.0
 const PERIODS := 3
 const OT_LEN := 120.0
-const FACEOFF_WAIT := 1.1
+const FACEOFF_WAIT := 1.6         # players line up, then the ref holds the puck over the dot
+const FACEOFF_SET := 0.6          # last part of the wait: pressing SHOOT now is too early
+const DRAW_WINDOW := 0.6          # after the drop, first center to press SHOOT wins the draw
+const BOT_DRAW_MIN := 0.20        # bot reaction time to the drop (seconds); humans are ~0.2-0.3
+const BOT_DRAW_MAX := 0.45
+const DRAW_LOSER_STUN := 0.35    # the beaten center can't move or grab the puck for a moment
 const GOAL_CELEB := 2.4
 const PENALTY_STOP := 1.8
 const PERIOD_BREAK := 2.2
@@ -148,6 +153,14 @@ var active := [-1, -1]      # per team: slot of the human/AI-controlled skater
 # teammate stays at full strength so the game still feels like hockey.
 var bot_skill := [1.0, 1.0]
 var events: Array[Dictionary] = []   # consumed by caller each tick
+# Faceoff draw. Hosts set auto_draw[team] = false for a team a human controls;
+# bot teams react after a random delay instead of reading SHOOT.
+var auto_draw := [true, true]
+var draw_t := 0.0                  # time left in the draw window (0 = no draw on)
+var draw_window := DRAW_WINDOW     # hosts widen this online to absorb ping
+var draw_slots := [-1, -1]         # the two centers taking the draw
+var draw_early := [false, false]   # jumped the drop: can't win this draw
+var _draw_react := [INF, INF]
 
 func _init() -> void:
 	rng.randomize()
@@ -267,6 +280,9 @@ func setup_faceoff(first: bool) -> void:
 		var want := c.slot if not c.in_box else _fallback_skater(t).slot
 		if active[t] != want:
 			set_active(t, want)
+		draw_slots[t] = want
+	draw_early = [false, false]
+	draw_t = 0.0
 
 func box_pos(team: int) -> Vector2:
 	# Off the ice (the HUD shows who is serving and for how long).
@@ -299,6 +315,7 @@ func score_goal(team: int, scorer_slot: int) -> void:
 		events.append({"kind": "match_over", "winner": team})
 
 func _end_period() -> void:
+	draw_t = 0.0
 	if period >= PERIODS:
 		if score[0] == score[1]:
 			overtime = true
@@ -349,6 +366,7 @@ func call_penalty(team: int, p: Player, reason := "interference", victim := -1) 
 	whistle_stop()
 
 func whistle_stop() -> void:
+	draw_t = 0.0
 	if phase == Phase.PLAY:
 		phase = Phase.PENALTY_STOP
 		phase_t = PENALTY_STOP
@@ -366,6 +384,8 @@ func step(dt: float, inputs: Array) -> void:
 		Phase.FACEOFF_WAIT, Phase.GOAL_CELEB, Phase.PENALTY_STOP, Phase.PERIOD_BREAK:
 			phase_t -= dt
 			_update_boxes(dt)
+			if phase == Phase.FACEOFF_WAIT and phase_t <= FACEOFF_SET:
+				_check_early_draw(inputs)
 			# Keep button history fresh so a key held through a stoppage doesn't
 			# fire the instant play resumes.
 			for i in players.size():
@@ -373,8 +393,14 @@ func step(dt: float, inputs: Array) -> void:
 			if phase == Phase.FACEOFF_WAIT and phase_t <= 0.0:
 				phase = Phase.PLAY
 				play_t = 0.0
-				# The drop bounces a little to one side, so the draw isn't a pure reaction race.
-				puck.vel = Vector2(0, rng.randf_range(-1.0, 1.0)).normalized() * 90.0
+				puck.pos = Vector2.ZERO
+				puck.vel = Vector2.ZERO
+				draw_t = draw_window
+				for t in 2:
+					# Weaker bots (rookie mode) react more slowly to the drop.
+					var skill := clampf(bot_skill[t], 0.4, 1.0)
+					_draw_react[t] = minf(rng.randf_range(BOT_DRAW_MIN, BOT_DRAW_MAX) / skill, draw_window - 0.05) \
+						if auto_draw[t] else INF
 				events.append({"kind": "drop"})
 			elif phase == Phase.GOAL_CELEB and phase_t <= 0.0:
 				begin_faceoff()
@@ -389,6 +415,88 @@ func step(dt: float, inputs: Array) -> void:
 			_play_step(dt, inputs)
 		Phase.GAME_OVER:
 			pass
+
+# ================= Faceoff draw =================
+# The ref holds the puck over the dot ("SET"), then drops it. The first center
+# to press SHOOT after the drop wins the draw and takes the puck; the other
+# center is beaten for a moment. Pressing during SET is too early and forfeits that draw. If nobody
+# reacts in time the puck squirts loose to one side.
+
+func _check_early_draw(inputs: Array) -> void:
+	for t in 2:
+		var s: int = draw_slots[t]
+		if auto_draw[t] or s < 0 or draw_early[t]:
+			continue
+		var inp: Dictionary = inputs[s] if s < inputs.size() else {}
+		if inp.get("sh", false) and not players[s].prev_sh:
+			draw_early[t] = true
+			events.append({"kind": "draw_early", "team": t, "slot": s})
+
+## Resolves the draw and returns the inputs with the two centers held still.
+var _draw_held := {}
+func _draw_tick(dt: float, inputs: Array) -> Array:
+	var elapsed := draw_window - draw_t
+	draw_t = maxf(0.0, draw_t - dt)
+	puck.pos = Vector2.ZERO
+	puck.vel = Vector2.ZERO
+	puck.carrier = -1
+	var win := -1
+	var best := INF
+	for t in 2:
+		var s: int = draw_slots[t]
+		# A center knocked down by a check during the window can't take the draw.
+		if s < 0 or players[s].in_box or players[s].stun > 0.0 or draw_early[t]:
+			continue
+		var when := INF
+		if auto_draw[t]:
+			if _draw_react[t] <= elapsed + dt:
+				when = _draw_react[t]
+		else:
+			var inp: Dictionary = inputs[s] if s < inputs.size() else {}
+			if inp.get("sh", false) and not players[s].prev_sh:
+				when = elapsed + dt * 0.5   # pressed somewhere inside this tick
+		# Same-tick presses (two humans online) are a coin flip, not a team-0 win.
+		if when < best or (when == best and when < INF and rng.randf() < 0.5):
+			best = when
+			win = t
+	var out := inputs.duplicate()
+	_draw_held.clear()
+	for t in 2:
+		var s: int = draw_slots[t]
+		if s < 0 or s >= out.size():
+			continue
+		_draw_held[s] = out[s]
+		out[s] = {}
+	if win >= 0:
+		draw_t = 0.0
+		_win_draw(win)
+	elif draw_t <= 0.0:
+		# Nobody took it: the puck bounces off a stick blade to one side.
+		puck.vel = Vector2(rng.randf_range(-0.4, 0.4), 1.0 if rng.randf() < 0.5 else -1.0).normalized() * 110.0
+		events.append({"kind": "draw_loose"})
+	return out
+
+## Keep the real button state for the held centers so a SHOOT press used for
+## the draw doesn't also fire a check or a windup on the next tick.
+func _after_draw_inputs(_inputs: Array) -> void:
+	for s in _draw_held:
+		_remember_buttons(players[s], _draw_held[s])
+	_draw_held.clear()
+
+func _win_draw(team: int) -> void:
+	# The winner pulls the puck onto their stick; the loser is beaten for a beat.
+	var c := players[draw_slots[team]]
+	var loser_slot: int = draw_slots[1 - team]
+	puck.carrier = c.slot
+	puck.vel = Vector2.ZERO
+	puck.pass_target = -1
+	puck.last_team = team
+	if active[team] != c.slot:
+		set_active(team, c.slot)
+	if loser_slot >= 0:
+		players[loser_slot].stun = maxf(players[loser_slot].stun, DRAW_LOSER_STUN)
+	events.append({"kind": "draw_won", "team": team, "slot": c.slot})
+	events.append({"kind": "possession", "slot": c.slot, "turnover": false})
 
 func _remember_buttons(p: Player, inp: Dictionary) -> void:
 	p.prev_sh = inp.get("sh", false)
@@ -429,8 +537,11 @@ func _play_step(dt: float, inputs: Array) -> void:
 		_end_period()
 		return
 
+	if draw_t > 0.0:
+		inputs = _draw_tick(dt, inputs)
 	for i in players.size():
 		_player_tick(players[i], inputs[i] if i < inputs.size() else {}, dt)
+	_after_draw_inputs(inputs)
 	_collisions(dt)
 	_puck_tick(dt)
 	_update_boxes(dt)
@@ -1012,6 +1123,8 @@ func _check_goal() -> void:
 		score_goal(1, puck.carrier if puck.carrier >= 0 else puck.last_shooter)
 
 func _pickup() -> void:
+	if draw_t > 0.0:
+		return
 	var best := -1
 	var best_score := INF
 	for p in players:

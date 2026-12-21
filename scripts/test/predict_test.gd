@@ -6,8 +6,10 @@ extends SceneTree
 ## (b) stay within the snap threshold (40 px) of the authoritative position.
 
 var failed := 0
+var total := 0
 
 func check(cond: bool, what: String) -> void:
+	total += 1
 	if not cond:
 		failed += 1
 		print("FAIL: " + what)
@@ -107,5 +109,69 @@ func _run() -> void:
 			break
 	check(turned, "ghost reverses with the input direction (within half a second)")
 
-	print("Results: 4 checks, %d failed" % failed)
+	# Faceoff draw: the server holds both centers, so the ghost must stay put.
+	var held := Sim.new()
+	held.phase = Sim.Phase.PLAY
+	held.draw_t = 0.4
+	var hsnap := _snap_dict(held, server_t + 1.0)
+	hsnap["draw_t"] = 0.4
+	mv._on_snapshot(hsnap)
+	var drift := 0.0
+	for i in 12:
+		mv._predict(me, intent, dt)
+		drift = maxf(drift, mv._ghost.pos.distance_to(mv.sim.players[me].pos))
+	check(drift < 0.5, "ghost stays pinned to the server position during the faceoff draw (drift %.1f px)" % drift)
+	# A stunned skater (lost the draw, or checked) stays put on the client too.
+	var stunned := _snap_dict(held, server_t + 1.1)
+	stunned["draw_t"] = 0.0
+	var st_arr := PackedFloat32Array()
+	for p in held.players:
+		st_arr.append(0.35 if p.slot == me else 0.0)
+	stunned["stun"] = st_arr
+	mv._on_snapshot(stunned)
+	mv._ghost.vel = Vector2.ZERO
+	var sx: float = mv._ghost.pos.x
+	for i in 6:
+		mv._predict(me, intent, dt)
+	check(mv._ghost.pos.x - sx < 1.0, "ghost doesn't skate while the server has it stunned")
+
+	# draw_window comes from the one-time start event (net), not from snapshots.
+	var nt: Node = load("res://scripts/net/net.gd").new()
+	check(is_equal_approx(nt.draw_window, Sim.DRAW_WINDOW), "net.draw_window defaults safely before any start event")
+	nt.s2c_event({"kind": "start", "names": [], "draw_window": 1.0})
+	check(is_equal_approx(nt.draw_window, 1.0), "start event carries draw_window")
+	nt.s2c_event({"kind": "restart"})
+	check(is_equal_approx(nt.draw_window, Sim.DRAW_WINDOW), "start/restart without draw_window falls back to the default")
+	nt.s2c_event({"kind": "start", "draw_window": 1.0})
+	mv.net = nt
+	mv._on_snapshot(_snap_dict(held, server_t + 2.0))   # snapshot has no draw_window
+	check(is_equal_approx(mv.sim.draw_window, 1.0), "client sim reads draw_window from net, not the snapshot")
+
+	# SHOOT tap hold: only at faceoffs. Outside, taps pass through untouched
+	# and two quick taps are never merged.
+	var tap := {"sh": true}
+	var rel := {"sh": false}
+	nt.faceoff_active = false
+	var n1: Dictionary = nt._apply_shoot_hold(tap, 10.0)
+	var n2: Dictionary = nt._apply_shoot_hold(rel, 10.016)
+	var n3: Dictionary = nt._apply_shoot_hold(tap, 10.033)
+	var n4: Dictionary = nt._apply_shoot_hold(rel, 10.05)
+	check(n1.sh and not n2.sh and n3.sh and not n4.sh, "outside faceoffs: release is sent immediately and rapid taps stay separate")
+	nt.faceoff_active = true
+	nt._apply_shoot_hold(rel, 20.0)
+	nt._apply_shoot_hold(tap, 20.1)
+	var f2: Dictionary = nt._apply_shoot_hold(rel, 20.116)
+	var f3: Dictionary = nt._apply_shoot_hold(rel, 20.3)
+	check(f2.sh and not f3.sh, "at faceoffs: a tap is held for SHOOT_TAP_HOLD then released")
+	nt.faceoff_active = false
+	var g: Dictionary = nt._apply_shoot_hold(rel, 20.12)
+	check(not g.sh, "hold is dropped as soon as the faceoff is over")
+	# match_view derives the flag from the snapshot-synced sim state.
+	mv.mode = mv.Mode.ONLINE
+	var fo := Sim.new()   # starts in FACEOFF_WAIT
+	var fsnap := _snap_dict(fo, server_t + 3.0)
+	mv._on_snapshot(fsnap)
+	check(mv.sim.phase == Sim.Phase.FACEOFF_WAIT, "snapshot puts the client sim in FACEOFF_WAIT (hold applies)")
+
+	print("Results: %d checks, %d failed" % [total, failed])
 	quit(1 if failed > 0 else 0)
