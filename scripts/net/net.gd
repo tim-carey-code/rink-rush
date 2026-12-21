@@ -129,10 +129,14 @@ func _on_peer_disconnected(id: int) -> void:
 		var room: Dictionary = _room_of_peer(id)
 		if not room.is_empty():
 			room.peers.erase(id)
+			room.teams.erase(id)
+			room.names.erase(id)
+			room.intents.erase(id)
 			if room.peers.is_empty():
 				room.state = "empty"
-			elif room.state == "playing":
+			elif room.state in ["playing", "over"]:
 				room.state = "waiting"
+				room.rematch = {}
 				broadcast_event(room, {"kind": "opponent_left"})
 			print("[server] peer %d left room %s (%d in room)" % [id, room.code, room.peers.size()])
 
@@ -167,9 +171,10 @@ func c2s_hello(player_name: String, join_code: String) -> void:
 		if room.peers.size() >= 2 or room.state != "waiting":
 			s2c_error.rpc_id(id, "Room %s is full" % join_code)
 			return
-		room.peers[id] = 1
+		var team := _free_team(room)
+		room.peers[id] = team
 		room.names[id] = player_name
-		room.teams[id] = 1
+		room.teams[id] = team
 		room.state = "playing"
 		_start_match(room)
 	else:
@@ -182,7 +187,7 @@ func c2s_hello(player_name: String, join_code: String) -> void:
 			var code := _make_code()
 			room = _new_room(code)
 			rooms[code] = room
-		var id_slot: int = room.peers.size()
+		var id_slot := _free_team(room)
 		room.peers[id] = id_slot
 		room.names[id] = player_name
 		room.teams[id] = id_slot
@@ -192,6 +197,10 @@ func c2s_hello(player_name: String, join_code: String) -> void:
 		else:
 			room.state = "waiting"
 	_room_hello(room)
+
+## The team nobody in the room holds (the player who stayed may be team 1).
+func _free_team(room: Dictionary) -> int:
+	return 1 if 0 in room.teams.values() else 0
 
 func _new_room(code: String) -> Dictionary:
 	return {"code": code, "peers": {}, "names": {}, "teams": {}, "state": "waiting", "sim": null, "rematch": {}, "intents": {}}
@@ -314,7 +323,7 @@ func broadcast_snapshot(room: Dictionary) -> void:
 	for pen in sim.penalties:
 		pens.append({"team": pen.team, "slot": pen.slot, "time_left": pen.time_left})
 	var snap := {
-		"v": 1,
+		"v": Sim.SNAPSHOT_VERSION,
 		"t": Time.get_ticks_msec() / 1000.0,
 		"players": pos,          # flat [x0,y0,x1,y1,...] per slot
 		"puck": [sim.puck.pos.x, sim.puck.pos.y],

@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://2atf61tsx7pe"
-path="res://.godot/imported/RussoOne-Regular.ttf-6dfa1e4f3354d5ba40d0775191309a1f.fontdata"
+uid="uid://xb1p7iri8aim"
+path="res://.godot/imported/Barlow-Medium.ttf-f8e32e17618c23ddf9afe4345a314e3b.fontdata"
 
 [deps]
 
-source_file="res://assets/fonts/RussoOne-Regular.ttf"
-dest_files=["res://.godot/imported/RussoOne-Regular.ttf-6dfa1e4f3354d5ba40d0775191309a1f.fontdata"]
+source_file="res://assets/fonts/Barlow-Medium.ttf"
+dest_files=["res://.godot/imported/Barlow-Medium.ttf-f8e32e17618c23ddf9afe4345a314e3b.fontdata"]
 
 [params]
 

@@ -1,0 +1,159 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/online_screen.gd" id="1"]
+
+[node name="OnlineScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Column/Create")
+
+[node name="Content" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 88
+theme_override_constants/margin_top = 56
+theme_override_constants/margin_right = 64
+theme_override_constants/margin_bottom = 64
+
+[node name="Column" type="VBoxContainer" parent="Content"]
+custom_minimum_size = Vector2(480, 0)
+layout_mode = 2
+size_flags_horizontal = 0
+alignment = 1
+theme_override_constants/separation = 14
+
+[node name="Kicker" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "PLAY ONLINE"
+
+[node name="Heading" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "1 VS 1 WITH A FRIEND"
+
+[node name="Create" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+theme_type_variation = &"PrimaryButton"
+theme_override_font_sizes/font_size = 26
+text = "CREATE ROOM"
+
+[node name="CreateHint" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "You get a 4-letter code to send to your friend."
+
+[node name="Sep" type="HSeparator" parent="Content/Column"]
+layout_mode = 2
+
+[node name="JoinLabel" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "HAVE A CODE?"
+
+[node name="JoinRow" type="HBoxContainer" parent="Content/Column"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Code" type="LineEdit" parent="Content/Column/JoinRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(200, 64)
+layout_mode = 2
+theme_type_variation = &"CodeEdit4"
+placeholder_text = "CODE"
+alignment = 1
+max_length = 4
+context_menu_enabled = false
+virtual_keyboard_type = 0
+
+[node name="Join" type="Button" parent="Content/Column/JoinRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 64)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"SecondaryButton"
+text = "JOIN ROOM"
+
+[node name="Busy" type="HBoxContainer" parent="Content/Column"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="SpinnerBox" type="Control" parent="Content/Column/Busy"]
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+size_flags_vertical = 4
+
+[node name="Spinner" type="Label" parent="Content/Column/Busy/SpinnerBox"]
+unique_name_in_owner = true
+layout_mode = 0
+offset_right = 28.0
+offset_bottom = 28.0
+pivot_offset = Vector2(14, 14)
+theme_override_colors/font_color = Color(1, 0.773, 0.239, 1)
+theme_override_font_sizes/font_size = 26
+text = "◜"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="BusyText" type="Label" parent="Content/Column/Busy"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"BodyLabel"
+text = "Connecting…"
+
+[node name="Cancel" type="Button" parent="Content/Column/Busy"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+theme_type_variation = &"GhostButton"
+text = "CANCEL"
+
+[node name="Error" type="PanelContainer" parent="Content/Column"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"NoticePanel"
+
+[node name="Row" type="HBoxContainer" parent="Content/Column/Error"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="ErrorText" type="Label" parent="Content/Column/Error/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(280, 0)
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"ErrorLabel"
+text = "…"
+autowrap_mode = 3
+
+[node name="Retry" type="Button" parent="Content/Column/Error/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"SecondaryButton"
+text = "RETRY"
+
+[node name="Back" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"GhostButton"
+text = "‹  BACK"

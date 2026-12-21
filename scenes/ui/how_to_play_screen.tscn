@@ -1,0 +1,238 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/simple_screen.gd" id="1"]
+
+[node name="HowToPlayScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Column/Back")
+dim_below = true
+
+[node name="Content" type="MarginContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 88
+theme_override_constants/margin_top = 48
+theme_override_constants/margin_right = 64
+theme_override_constants/margin_bottom = 80
+
+[node name="Column" type="VBoxContainer" parent="Content"]
+layout_mode = 2
+size_flags_horizontal = 4
+size_flags_vertical = 4
+theme_override_constants/separation = 20
+
+[node name="Heading" type="Label" parent="Content/Column"]
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "HOW TO PLAY"
+
+[node name="Body" type="HBoxContainer" parent="Content/Column"]
+layout_mode = 2
+theme_override_constants/separation = 48
+
+[node name="Controls" type="PanelContainer" parent="Content/Column/Body"]
+layout_mode = 2
+theme_type_variation = &"Card"
+
+[node name="Grid" type="GridContainer" parent="Content/Column/Body/Controls"]
+layout_mode = 2
+theme_override_constants/h_separation = 28
+theme_override_constants/v_separation = 12
+columns = 3
+
+[node name="H0" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "ACTION"
+
+[node name="H1" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "KEYBOARD / MOUSE"
+
+[node name="H2" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "GAMEPAD"
+
+[node name="A1" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Skate"
+
+[node name="K1" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "WASD / Arrows"
+
+[node name="P1" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "Left stick"
+
+[node name="A2" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Aim"
+
+[node name="K2" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "Mouse"
+
+[node name="P2" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "Right stick"
+
+[node name="A3" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Shoot (hold to charge)"
+
+[node name="K3" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "Space / Left click"
+
+[node name="P3" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "A / RT"
+
+[node name="A4" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Check (no puck)"
+
+[node name="K4" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "Space / F"
+
+[node name="P4" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "A / X"
+
+[node name="A5" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Pass"
+
+[node name="K5" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "E / Right click"
+
+[node name="P5" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "B"
+
+[node name="A6" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Switch skater"
+
+[node name="K6" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "E / Q"
+
+[node name="P6" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "B / Y"
+
+[node name="A7" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = "Pause"
+
+[node name="K7" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "Esc / M"
+
+[node name="P7" type="Label" parent="Content/Column/Body/Controls/Grid"]
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = "Start"
+
+[node name="Rules" type="VBoxContainer" parent="Content/Column/Body"]
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="RH" type="Label" parent="Content/Column/Body/Rules"]
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+text = "THE RULES"
+
+[node name="R1" type="Label" parent="Content/Column/Body/Rules"]
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "Three 1-minute periods. Tied at the end? Sudden-death overtime."
+autowrap_mode = 3
+
+[node name="R2" type="Label" parent="Content/Column/Body/Rules"]
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "You control the skater with the ring. Your teammate plays on their own until you switch."
+autowrap_mode = 3
+
+[node name="R3" type="Label" parent="Content/Column/Body/Rules"]
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "Only check the player with the puck. Hitting anyone else is a penalty: 10 seconds in the box."
+autowrap_mode = 3
+
+[node name="R4" type="Label" parent="Content/Column/Body/Rules"]
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "A penalty gives the other team a power play: one extra skater."
+autowrap_mode = 3
+
+[node name="R5" type="Label" parent="Content/Column/Body/Rules"]
+custom_minimum_size = Vector2(340, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "Faceoffs: tap Shoot the moment the puck drops. Too early and you lose the draw."
+autowrap_mode = 3
+
+[node name="Back" type="Button" parent="Content/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"GhostButton"
+text = "‹  BACK"

@@ -11,8 +11,9 @@ Everything needed to build, verify, and ship the current release candidate.
 `release.sh` skips anything already built (pass `FORCE=1` to rebuild). It:
 
 1. Verifies Godot 4.8 on PATH and runs `godot --headless --import`.
-2. Gates on `scripts/test/sim_test.gd` (all sim rules) and
-   `scripts/test/input_test.gd` (edge-triggered input).
+2. Gates on `sim_test`, `input_test`, `predict_test`, `faceoff_test` and
+   `test_ui_layout` in `scripts/test/`. A test fails on a non-zero exit or any
+   `SCRIPT ERROR` in its log.
 3. Exports `build/web/index.html` ("CrazyGames" preset: single-threaded, so
    plain static hosting works — no COOP/COEP headers needed) and
    `build/server/rink_rush_server.x86_64` ("Linux Server" preset).
@@ -27,12 +28,12 @@ Everything needed to build, verify, and ship the current release candidate.
 ```
 
 - Dedicated room server for online 1v1; clients connect over
-  `ws://<host>:<port>` (menu → server URL field, persisted to
+  `ws://<host>:<port>` (Settings › Advanced → server address, persisted to
   `user://settings.cfg`).
 - Room codes are 4 letters, printed to the server log at creation.
 - Restarting wipes all rooms; clients see "Connection lost" and return to the
   menu. There is no persistence and no rejoin.
-- Protocol: snapshots v1 at 20 Hz flat arrays ×6 players + per-team charge +
+- Protocol: snapshots v2 (`Sim.SNAPSHOT_VERSION`; deploy server and client together) at 20 Hz flat arrays ×6 players + per-team charge +
   carrier; client sends 20 intents/s, sanitized server-side. Client predicts
   its own skater and reconciles (snap > 40 px, else 20%/frame ease).
 - The server never runs AI and never scores — all state is client-derived
@@ -44,6 +45,8 @@ Everything needed to build, verify, and ship the current release candidate.
 godot --headless -s scripts/test/sim_test.gd       # sim rules; must exit 0
 godot --headless -s scripts/test/input_test.gd     # input edge cases
 godot --headless -s scripts/test/predict_test.gd   # client prediction drift bounds
+godot --headless -s scripts/test/faceoff_test.gd   # faceoff draw timing
+godot --headless -s scripts/test/test_ui_layout.gd # menu/HUD layout and match view
 # server round-trip (needs the exported server binary):
 rm -f .room_code
 (timeout 16 ./build/server/rink_rush_server.x86_64 --headless -- --server --port 8799 &)
@@ -71,16 +74,16 @@ node .agents/skills/web-game-playtest/scripts/playtest.mjs \
 
 The build exposes `window.render_game_to_text()` (phase, period, score,
 rookie flag; refreshed every 0.4 s). Exit 0 + screenshots mean: menu loads,
-CrazyGames SDK global present, Enter starts a match, FACEOFF_WAIT → PLAY,
+CrazyGames SDK global present, Enter twice (Play, then vs bots) starts a match, FACEOFF_WAIT → PLAY,
 HUD renders. Watch the console for JS errors — the only acceptable noise is
 Chromium's "GPU stall due to ReadPixels" warnings from screenshotting.
 
 ## Rookie balance (tuning dial)
 
 `SimAI.ROOKIE_SKILL` (scripts/sim/ai.gd) is currently **1.0, i.e. rookie mode
-has no effect** and the menu's "Rookie bots" CheckButton is hidden
-(`visible = false` in scenes/main.tscn; the `[game] rookie` plumbing still
-works). After the goalie/shot rework, full-strength bots are already much
+has no effect** and the difficulty toggle on the Play screen is hidden
+(`visible = false` in scenes/ui/play_screen.tscn; the `[game] rookie` plumbing
+still works). After the goalie/shot rework, full-strength bots are already much
 easier than the old rookie bots. Seeded newbie probe, 64 matches:
 
 ```bash

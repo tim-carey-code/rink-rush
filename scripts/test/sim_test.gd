@@ -73,9 +73,13 @@ func test_skating() -> void:
 	check(p.vel.length() > 380.0, "skater reaches high speed (v=%.0f)" % p.vel.length())
 	check(p.pos.x > -520.0, "skater travels right")
 	inp[0].mx = 0.0
-	for i in 30:
+	# Ice carries you: releasing the stick glides instead of braking dead.
+	for i in 18:
 		sim.step(Sim.TICK, inp)
-	check(p.vel.length() < 120.0, "quick stop (v=%.0f)" % p.vel.length())
+	check(p.vel.length() > 180.0, "releasing the stick glides (v=%.0f after 0.6 s)" % p.vel.length())
+	for i in 42:
+		sim.step(Sim.TICK, inp)
+	check(p.vel.length() < 60.0, "glide peters out (v=%.0f after 2.0 s)" % p.vel.length())
 
 func test_shot_goal() -> void:
 	print("- shot into empty net")

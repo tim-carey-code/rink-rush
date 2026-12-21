@@ -1,0 +1,72 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/confirm_dialog.gd" id="1"]
+
+[node name="ConfirmDialog" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Card/Box/Buttons/Cancel")
+dim_below = true
+keep_below_visible = true
+handles_back = true
+
+[node name="Content" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Card" type="PanelContainer" parent="Content"]
+custom_minimum_size = Vector2(440, 0)
+layout_mode = 2
+theme_type_variation = &"Card"
+
+[node name="Box" type="VBoxContainer" parent="Content/Card"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Title" type="Label" parent="Content/Card/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+theme_override_font_sizes/font_size = 36
+text = "ARE YOU SURE?"
+
+[node name="Body" type="Label" parent="Content/Card/Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(376, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = ""
+autowrap_mode = 3
+
+[node name="Gap" type="Control" parent="Content/Card/Box"]
+custom_minimum_size = Vector2(0, 6)
+layout_mode = 2
+
+[node name="Buttons" type="HBoxContainer" parent="Content/Card/Box"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Cancel" type="Button" parent="Content/Card/Box/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_type_variation = &"SecondaryButton"
+text = "CANCEL"
+size_flags_horizontal = 3
+
+[node name="Confirm" type="Button" parent="Content/Card/Box/Buttons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_type_variation = &"DangerButton"
+text = "YES"
+size_flags_horizontal = 3

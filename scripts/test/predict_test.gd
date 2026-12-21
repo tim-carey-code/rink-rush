@@ -28,7 +28,7 @@ func _snap_dict(s: Sim, t: float) -> Dictionary:
 	for p in s.players:
 		boxed.append(p.in_box)
 	return {
-		"v": 1, "t": t,
+		"v": Sim.SNAPSHOT_VERSION, "t": t,
 		"players": pos,
 		"puck": [s.puck.pos.x, s.puck.pos.y],
 		"carrier": s.puck.carrier,
@@ -40,7 +40,7 @@ func _snap_dict(s: Sim, t: float) -> Dictionary:
 	}
 
 func _run() -> void:
-	var mv: Node2D = load("res://scripts/game/match_view.gd").new()
+	var mv: Node2D = load("res://scenes/match.tscn").instantiate()
 	root.add_child(mv)
 	mv.setup_local()          # builds sim/ai; sets mode LOCAL
 	mv.mode = mv.Mode.ONLINE  # engage the snapshot/interp path
@@ -108,6 +108,12 @@ func _run() -> void:
 			turned = true
 			break
 	check(turned, "ghost reverses with the input direction (within half a second)")
+
+	# Own skater strides online: the drawn player takes the ghost's `pushing`.
+	mv.mode = mv.Mode.ONLINE
+	mv._predict(me, intent, dt)
+	mv._render_state()
+	check(mv._ghost.pushing and mv.sim.players[me].pushing, "predicted skater's stride state reaches the drawn player")
 
 	# Faceoff draw: the server holds both centers, so the ghost must stay put.
 	var held := Sim.new()

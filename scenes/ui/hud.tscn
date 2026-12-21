@@ -1,0 +1,364 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/hud.gd" id="1"]
+
+[node name="Hud" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1")
+
+[node name="Top" type="VBoxContainer" parent="."]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 6.0
+offset_bottom = 96.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="Row1" type="HBoxContainer" parent="Top"]
+layout_mode = 2
+mouse_filter = 2
+alignment = 1
+theme_override_constants/separation = 10
+
+[node name="HomeChips" type="HBoxContainer" parent="Top/Row1"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 0)
+layout_mode = 2
+mouse_filter = 2
+alignment = 2
+theme_override_constants/separation = 6
+
+[node name="ScoreBug" type="PanelContainer" parent="Top/Row1"]
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+theme_type_variation = &"ScoreBug"
+
+[node name="Row" type="HBoxContainer" parent="Top/Row1/ScoreBug"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="HomeTeam" type="PanelContainer" parent="Top/Row1/ScoreBug/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(118, 48)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"TeamPanelHome"
+
+[node name="HomeName" type="Label" parent="Top/Row1/ScoreBug/Row/HomeTeam"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TeamLabel"
+text = "YOU"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HomeScore" type="Label" parent="Top/Row1/ScoreBug/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 0)
+layout_mode = 2
+theme_type_variation = &"ScoreLabel"
+text = "0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Mid" type="VBoxContainer" parent="Top/Row1/ScoreBug/Row"]
+custom_minimum_size = Vector2(96, 0)
+layout_mode = 2
+mouse_filter = 2
+alignment = 1
+theme_override_constants/separation = -6
+
+[node name="Period" type="Label" parent="Top/Row1/ScoreBug/Row/Mid"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"SubheadingLabel"
+theme_override_font_sizes/font_size = 13
+text = "P1"
+horizontal_alignment = 1
+
+[node name="Clock" type="Label" parent="Top/Row1/ScoreBug/Row/Mid"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"ClockLabel"
+text = "1:00"
+horizontal_alignment = 1
+
+[node name="AwayScore" type="Label" parent="Top/Row1/ScoreBug/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(56, 0)
+layout_mode = 2
+theme_type_variation = &"ScoreLabel"
+text = "0"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="AwayTeam" type="PanelContainer" parent="Top/Row1/ScoreBug/Row"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(118, 48)
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"TeamPanelAway"
+
+[node name="AwayName" type="Label" parent="Top/Row1/ScoreBug/Row/AwayTeam"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TeamLabel"
+text = "BOTS"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="AwayChips" type="HBoxContainer" parent="Top/Row1"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(170, 0)
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="Lane" type="HBoxContainer" parent="Top"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 26)
+layout_mode = 2
+mouse_filter = 2
+alignment = 1
+theme_override_constants/separation = 10
+
+[node name="PowerPlay" type="PanelContainer" parent="Top/Lane"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+theme_type_variation = &"NoticePanel"
+
+[node name="PPText" type="Label" parent="Top/Lane/PowerPlay"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TeamLabel"
+text = "POWER PLAY"
+horizontal_alignment = 1
+
+[node name="LaneNotice" type="PanelContainer" parent="Top/Lane"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 4
+mouse_filter = 2
+theme_type_variation = &"NoticePanel"
+
+[node name="LaneText" type="Label" parent="Top/Lane/LaneNotice"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TeamLabel"
+text = ""
+horizontal_alignment = 1
+
+[node name="BannerAnchor" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 10
+anchor_top = 0.29
+anchor_right = 1.0
+anchor_bottom = 0.29
+offset_top = -60.0
+offset_bottom = 60.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="BannerPlate" type="PanelContainer" parent="BannerAnchor"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"BannerPlate"
+
+[node name="BannerBox" type="VBoxContainer" parent="BannerAnchor/BannerPlate"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="BannerStripe" type="ColorRect" parent="BannerAnchor/BannerPlate/BannerBox"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(0, 6)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="BannerText" type="Label" parent="BannerAnchor/BannerPlate/BannerBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"BannerLabel"
+theme_override_font_sizes/font_size = 72
+text = "GOAL!"
+horizontal_alignment = 1
+
+[node name="BannerSub" type="Label" parent="BannerAnchor/BannerPlate/BannerBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = &"TeamLabel"
+text = "YOU SCORE"
+horizontal_alignment = 1
+
+[node name="NoticeAnchor" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -150.0
+offset_bottom = -58.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="Notice" type="PanelContainer" parent="NoticeAnchor"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"NoticePanel"
+
+[node name="NoticeText" type="Label" parent="NoticeAnchor/Notice"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 0)
+layout_mode = 2
+theme_type_variation = &"BodyLabel"
+text = ""
+horizontal_alignment = 1
+
+[node name="HintAnchor" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -44.0
+offset_bottom = -6.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="HintBar" type="PanelContainer" parent="HintAnchor"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_type_variation = &"HudPanel"
+
+[node name="HintText" type="Label" parent="HintAnchor/HintBar"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+theme_override_colors/font_color = Color(0.949, 0.961, 0.98, 1)
+text = ""
+horizontal_alignment = 1
+
+[node name="Touch" type="Control" parent="."]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TouchShoot" type="Button" parent="Touch"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -136.0
+offset_top = -200.0
+offset_right = -24.0
+offset_bottom = -88.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_type_variation = &"TouchButton"
+text = "SHOOT"
+metadata/action = "shoot"
+
+[node name="TouchPass" type="Button" parent="Touch"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -260.0
+offset_top = -128.0
+offset_right = -164.0
+offset_bottom = -32.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_type_variation = &"TouchButton"
+text = "PASS"
+metadata/action = "pass"
+
+[node name="TouchCheck" type="Button" parent="Touch"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -132.0
+offset_top = -80.0
+offset_right = -60.0
+offset_bottom = -8.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_type_variation = &"TouchButton"
+text = "CHECK"
+metadata/action = "check"
+
+[node name="TouchSwitch" type="Button" parent="Touch"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -252.0
+offset_top = -236.0
+offset_right = -180.0
+offset_bottom = -164.0
+grow_horizontal = 0
+grow_vertical = 0
+focus_mode = 0
+theme_type_variation = &"TouchButton"
+text = "SWITCH"
+metadata/action = "switch"
+
+[node name="TouchPause" type="Button" parent="Touch"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -76.0
+offset_top = 10.0
+offset_right = -20.0
+offset_bottom = 58.0
+grow_horizontal = 0
+focus_mode = 0
+theme_type_variation = &"TouchButton"
+text = "II"

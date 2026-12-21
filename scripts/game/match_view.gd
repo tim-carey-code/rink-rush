@@ -4,18 +4,18 @@ extends Node2D
 
 enum Mode { LOCAL, ONLINE }
 
-const TEAM_COLORS := [Color("2f7fd6"), Color("e2622f")]
-const TEAM_DARK := [Color("1d4f85"), Color("8f3a18")]
-const ICE := Color("eef3f7")
-const BOARDS := Color("16222e")
-const RED_LINE := Color("d64550")
-const BLUE_LINE := Color("3a6fd8")
-const VIEW_W := 1280.0
-const VIEW_H := 720.0
+
+const TEAM_COLORS := Palette.TEAM
+const ICE := Palette.ICE
+const BOARDS := Palette.BOARDS
+const RED_LINE := Palette.RED_LINE
+const BLUE_LINE := Palette.BLUE_LINE
+## World-space box the camera keeps on screen: the ice plus a sliver of boards.
+const FIT_HALF := Vector2(Sim.HALF_X + 14.0, Sim.HALF_Y + 14.0)
+const PauseScreen := preload("res://scenes/ui/pause_screen.tscn")
+const ResultsScreen := preload("res://scenes/ui/results_screen.tscn")
 const SNAP_DELAY := 0.09    # interpolation buffer (seconds)
 const DRAW_GOLD := Color("ffd85c")
-const HUD_FONT := preload("res://assets/fonts/RussoOne-Regular.ttf")
-const BODY_FONT := preload("res://assets/fonts/BarlowCondensed-SemiBold.ttf")
 
 # Player sprite sheets (tools/make_player_sprites.py). Each frame is 192 px =
 # 96 world units, faces +x, and is centred on the player.
@@ -52,20 +52,42 @@ var _ghost: Sim.Player = null
 var _ghost_shot_armed := false    # local windup tracking (press -> shooting)
 
 # fx
-var _flash := 0.0                 # white flash on goal
+var _flash := 0.0                 # short team-tinted flash on goal
+var _flash_col := Color.WHITE
 var _shake := 0.0
-var _banner := ""                 # big center text
-var _banner_t := 0.0
-var _banner_col := Color.WHITE
-var _last_shoot_held := false
 var _over := false
 var _human_slot := 0
-var _sub := ""                    # smaller explanation line under the banner
-var _sub_t := 0.0
 var _ad_pending := false          # CrazyGames: show a midgame ad at the next safe point
 var _ad_after_goal := false
 
-@onready var hud_layer: CanvasLayer = $HUD
+# Faceoff draw feedback, shown in the hint bar.
+var _draw_msg := ""
+var _draw_msg_t := 0.0
+var _draws_won := 0               # stop explaining the draw once the player has the hang of it
+var _version_mismatch := false
+
+@onready var hud: MatchHud = $HUD/Hud
+@onready var overlays: ScreenStack = $HUD/Overlays
+
+var _base_pos := Vector2.ZERO      # rink centre on screen (before shake)
+var _view_scale := 0.67
+var _results: UiScreen = null
+
+# Attract mode: a silent bots-vs-bots match drawn behind the main menu.
+# Set `attract` (and optionally `fit_rect` / `fit_zoom`) before adding to the tree.
+var attract := false
+var attract_paused := false        # stop stepping (keep the last frame)
+var fit_rect := Rect2()            # where to fit the rink; empty = between the HUD bars
+var fit_zoom := 1.0                # >1 zooms past "whole rink visible"
+var _attract_restart_t := 0.0
+
+func setup_attract() -> void:
+	mode = Mode.LOCAL
+	sim = Sim.new()
+	ai = SimAI.new(sim)
+	ai.set_humans([])
+	_anim.clear()
+	_attract_restart_t = 0.0
 
 func setup_local(rookie := false) -> void:
 	mode = Mode.LOCAL
@@ -87,34 +109,65 @@ func setup_online(net_client: Node, team: int) -> void:
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	scale = Vector2(0.67, 0.67)
-	position = Vector2(VIEW_W / 2.0, VIEW_H / 2.0 + 10.0)
-	_build_hud()
+	get_viewport().size_changed.connect(_layout)
+	_layout()
+	if attract:
+		setup_attract()
+		$HUD.visible = false
+		hud.visible = false
+		set_process_input(false)
+		set_process_unhandled_input(false)
+		return
+	# Keep processing while the tree is paused so the pause overlay and its
+	# buttons stay alive; _physics_process guards the sim itself.
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	var online: bool = get_tree().get_meta("match_mode", "local") == "online" \
 		and get_tree().root.has_node("Net") \
 		and get_tree().root.get_node("Net").my_slot >= 0
 	if online:
 		var net := get_tree().root.get_node("Net")
 		setup_online(net, net.my_team)
-		_set_banner("WAITING FOR SERVER...", Color.WHITE, 1.0)
 	else:
-		setup_local(get_tree().get_meta("rookie", false))
+		setup_local(get_tree().get_meta("rookie", Settings.rookie))
+	overlays.process_mode = Node.PROCESS_MODE_ALWAYS
+	hud.set_teams(_team_names())
+	hud.touch_action.connect(_on_touch_action)
+	hud.pause_pressed.connect(_open_pause)
+	hud.set_touch_enabled(CrazySDK.wants_touch_controls())
+	if online:
+		hud.show_status("CONNECTING…", "")
 	CrazySDK.set_gameplay(true)
+
+## Fit the rink between the HUD bars (or into `fit_rect`) and centre it,
+## for any window shape.
+func _layout() -> void:
+	var vs := get_viewport_rect().size
+	var r := fit_rect
+	if r.size.x <= 0.0 or r.size.y <= 0.0:
+		r = Rect2(12.0, MatchHud.TOP_RESERVED, vs.x - 24.0,
+			vs.y - MatchHud.TOP_RESERVED - MatchHud.BOTTOM_RESERVED)
+	_view_scale = minf(r.size.x / (FIT_HALF.x * 2.0), r.size.y / (FIT_HALF.y * 2.0)) * fit_zoom
+	scale = Vector2(_view_scale, _view_scale)
+	_base_pos = r.get_center()
+	position = _base_pos
+
+func _team_names() -> Array:
+	if mode == Mode.LOCAL:
+		return ["YOU", "BOTS"]
+	return ["YOU", "RIVAL"] if my_team == 0 else ["RIVAL", "YOU"]
 
 func _process(delta: float) -> void:
 	_local_time += delta
 	player_input.now = _local_time
-	if _sub_t > 0.0:
-		_sub_t -= delta
-	_flash = maxf(0.0, _flash - delta * 2.0)
+	_flash = maxf(0.0, _flash - delta * 3.5)
 	_shake = maxf(0.0, _shake - delta * 3.0)
-	if _banner_t > 0.0:
-		_banner_t -= delta
 	_draw_msg_t = maxf(0.0, _draw_msg_t - delta)
 	for a in _anim.values():
 		for k in ["shot", "check", "down", "save"]:
 			a[k] = maxf(0.0, a[k] - delta)
 	queue_redraw()
+	if attract:
+		return
 	_update_hud()
 	if OS.has_feature("web"):
 		_web_state_bridge(delta)
@@ -135,13 +188,18 @@ func _web_state_bridge(dt: float) -> void:
 		"phase": pn, "period": sim.period if sim != null else 0,
 		"score0": sim.score[0] if sim != null else -1,
 		"score1": sim.score[1] if sim != null else -1,
+		"clock": sim.clock if sim != null else 0.0,
+		"paused": get_tree().paused,
 		"rookie": get_tree().get_meta("rookie", false),
 	})
 	JavaScriptBridge.eval(js, true)
 	JavaScriptBridge.eval("window.render_game_to_text = function(){ return window.__rr_state || ''; };", true)
 
 func _physics_process(_dt: float) -> void:
-	if sim == null:
+	if sim == null or get_tree().paused:
+		return   # paused: overlays stay alive, the match freezes
+	if attract:
+		_attract_step()
 		return
 	if mode == Mode.LOCAL:
 		_acc += get_physics_process_delta_time()
@@ -162,19 +220,47 @@ func _physics_process(_dt: float) -> void:
 			_ad_pending = false
 			CrazySDK.request_midgame()
 		# quick rematch after a finished local match
-		if sim.match_over and Input.is_action_just_pressed("pass"):
+		if sim.match_over and _results != null and Input.is_action_just_pressed("pass"):
 			_rematch()
 	elif mode == Mode.ONLINE and net != null:
 		var me: int = sim.active[my_team]
 		_human_slot = me
 		var it: Dictionary = player_input.gather(sim.players[me].pos if me >= 0 else Vector2.ZERO)
+		# Online play goes on behind the menu, so navigating it must not skate,
+		# shoot or check. Send explicit neutrals: the server keeps the last intent.
+		if overlays.has_screen():
+			for k in it:
+				it[k] = false if it[k] is bool else 0.0
 		net.latest_intent = it
 		# Only faceoffs get the SHOOT tap hold; everywhere else taps go out as-is.
 		net.faceoff_active = sim.phase == Sim.Phase.FACEOFF_WAIT or sim.draw_t > 0.0
 		_predict(me, it, get_physics_process_delta_time())
 		# quick rematch
-		if sim.match_over and Input.is_action_just_pressed("pass"):
+		if sim.match_over and _results != null and Input.is_action_just_pressed("pass"):
 			_rematch()
+
+## Attract mode: four bots, no sound or HUD; a new match starts shortly
+## after one ends.
+func _attract_step() -> void:
+	if attract_paused:
+		_acc = 0.0
+		return
+	var dt := get_physics_process_delta_time()
+	if sim.match_over:
+		_attract_restart_t += dt
+		if _attract_restart_t > 2.5:
+			setup_attract()
+		return
+	_acc += dt
+	var steps := 0
+	while _acc >= Sim.TICK and steps < 2:
+		_acc -= Sim.TICK
+		sim.step(Sim.TICK, ai.gather_inputs(Sim.TICK))
+		for e in sim.events:
+			_anim_event(e)
+		steps += 1
+	if steps == 2:
+		_acc = 0.0   # never try to catch up: this is decoration
 
 func _predict(me: int, it: Dictionary, dt: float) -> void:
 	if me < 0 or me >= sim.players.size():
@@ -199,6 +285,7 @@ func _predict(me: int, it: Dictionary, dt: float) -> void:
 		# and rubber-band back.
 		_ghost.pos = auth.pos
 		_ghost.vel = auth.vel
+		_ghost.pushing = false
 		_ghost_shot_armed = it.get("sh", false)
 		return
 	var sh: bool = it.get("sh", false)
@@ -231,13 +318,25 @@ func _rematch() -> void:
 	if mode == Mode.ONLINE:
 		if net != null:
 			net.send_rematch()
+		if _results != null:
+			_results.set_status("Waiting for your opponent to accept…")
 		return
 	if CrazySDK.ad_in_progress:
 		return
-	CrazySDK.request_midgame(func():
-		setup_local(get_tree().get_meta("rookie", false))
-		_over = false
-		CrazySDK.set_gameplay(true))
+	CrazySDK.request_midgame(_restart_local)
+
+func _restart_local() -> void:
+	get_tree().paused = false
+	overlays.clear()
+	_results = null
+	setup_local(get_tree().get_meta("rookie", Settings.rookie))
+	_anim.clear()
+	_over = false
+	_flash = 0.0
+	_shake = 0.0
+	_draw_msg_t = 0.0
+	hud.clear_messages()
+	CrazySDK.set_gameplay(true)
 
 # ---------------- events ----------------
 
@@ -250,15 +349,45 @@ func _on_net_event(e: Dictionary) -> void:
 
 func _on_opponent_state(state: String) -> void:
 	match state:
+		"match_start":
+			_on_match_start()
 		"opponent_left":
-			_set_banner("OPPONENT LEFT — waiting for a new one", Color("ff9c5c"), 4.0)
+			if _results != null:
+				_results.set_status("Your opponent left the room.")
+			else:
+				_set_sub("Opponent left the room.", 4.0)
+				hud.show_status("WAITING FOR OPPONENT", "A new player can join with your room code.")
 		"rematch_request":
-			_set_banner("OPPONENT WANTS A REMATCH — press E to accept", Color("ffd85c"), 3.0)
+			if _results != null:
+				_results.set_status("Your opponent wants a rematch!")
+			else:
+				_set_sub("Your opponent wants a rematch.", 3.0)
+
+## A new match on the same connection (rematch, or a new opponent): drop
+## everything left over from the previous one.
+func _on_match_start() -> void:
+	_snaps.clear()
+	_snap_time_offset = INF
+	_ghost = null
+	_anim.clear()
+	_over = false
+	_draw_msg_t = 0.0
+	_version_mismatch = false
+	if _results != null or overlays.has_screen():
+		overlays.clear()
+		_results = null
+		get_tree().paused = false
+	CrazySDK.set_gameplay(true)
+	hud.clear_status()
+	hud.clear_messages()
+	_set_banner("FACEOFF", Palette.TEXT, 1.4, MatchHud.PRI_PLAY)
+	Sfx.play("drop")
 
 func _anim_of(slot: int) -> Dictionary:
 	if not _anim.has(slot):
 		_anim[slot] = {"angle": 0.0 if sim.players[slot].team == 0 else PI, "prev": sim.players[slot].pos,
-			"speed": 0.0, "stride": 0.0, "shot": 0.0, "check": 0.0, "down": 0.0, "save": 0.0}
+			"speed": 0.0, "prev_speed": 0.0, "lean": 0.0, "stride": 0.0, "shot": 0.0, "check": 0.0,
+			"down": 0.0, "save": 0.0, "puffs": []}
 	return _anim[slot]
 
 ## Drives the sprite poses from sim events (works the same online and offline).
@@ -286,9 +415,12 @@ func _handle_event(e: Dictionary) -> void:
 	match e.kind:
 		"goal":
 			Sfx.play("horn", -2.0)
-			_flash = 1.0
+			var scorer_team: int = e.get("team", 0)
+			_flash_col = Palette.TEAM_LIGHT[scorer_team]
+			_flash = 1.0 if Settings.screen_shake else 0.0
 			_shake = 1.0
-			_set_banner("GOAL!", Color("ffd85c"), 2.0)
+			if not overlays.has_screen():
+				hud.show_goal(scorer_team, _scorer_line(e))
 			if mode == Mode.LOCAL and not sim.match_over:
 				_ad_after_goal = true
 		"faceoff":
@@ -297,19 +429,20 @@ func _handle_event(e: Dictionary) -> void:
 				_ad_pending = true
 		"whistle":
 			Sfx.play("whistle")
-			if _banner_t <= 0.0:
-				_set_banner("WHISTLE!", Color.WHITE, 1.2)
+			_set_banner("WHISTLE", Palette.TEXT, 1.2, MatchHud.PRI_WHISTLE)
 		"penalty":
 			Sfx.play("penalty")
 			var mine: bool = e.team == my_team
 			var you: bool = mine and e.slot == _human_slot
 			var who := "YOU" if you else ("YOUR TEAMMATE" if mine else "OPPONENT")
 			var reason: String = str(e.get("reason", "interference")).to_upper()
-			_set_banner("PENALTY: %s — %s" % [who, reason], Color("ff9c5c") if mine else Color("7fe07f"), 3.0)
-			if mine:
-				_set_sub("Checked a player who was nowhere near the puck.\nOnly hit the puck carrier (yellow ring). %d s in the box." % int(Sim.PENALTY_TIME), 4.5)
+			_set_banner("PENALTY", Palette.DANGER if mine else Palette.GOOD, 2.2, MatchHud.PRI_PENALTY)
+			if overlays.has_screen():
+				pass
+			elif mine:
+				hud.show_card("%s · %s · %d s in the box. Only check the puck carrier." % [who, reason.capitalize(), int(Sim.PENALTY_TIME)], 4.5)
 			else:
-				_set_sub("POWER PLAY! You have an extra skater for %d seconds." % int(Sim.PENALTY_TIME), 4.0)
+				hud.show_card("OPPONENT · %s · Power play: you have an extra skater." % reason.capitalize(), 4.0)
 		"shot":
 			Sfx.play("shot", -4.0, 0.9 + e.power * 0.3)
 		"pass":
@@ -326,36 +459,32 @@ func _handle_event(e: Dictionary) -> void:
 				_set_sub("Back to full strength.", 2.0)
 		"drop":
 			Sfx.play("drop", -4.0)
+			_set_banner("GO!", Palette.TEXT, 0.65, MatchHud.PRI_PLAY)
 		"draw_early":
 			if e.team == my_team:
-				_set_draw_msg("Too early! Wait for the puck to hit the ice.", Color("ff9c5c"), 1.6)
+				_set_draw_msg("Too early! Wait for the puck to hit the ice.", 1.6)
 		"draw_won":
 			Sfx.play("pass", -5.0, 1.15)
 			_anim_of(e.slot).shot = 0.18
 			if e.team == my_team:
 				_draws_won += 1
-				_set_draw_msg("You won the draw!", Color("7fe07f"), 1.1)
+				_set_draw_msg("You won the draw!", 1.1)
 			else:
-				_set_draw_msg("Lost the draw", Color(1, 1, 1, 0.75), 1.0)
+				_set_draw_msg("Lost the draw", 1.0)
 		"period":
 			Sfx.play("buzzer", -2.0)
-			_set_banner("PERIOD %d" % e.period, Color.WHITE, 1.6)
+			_set_banner("PERIOD %d" % e.period, Palette.TEXT, 1.6, MatchHud.PRI_PENALTY)
 			if mode == Mode.LOCAL:
 				_ad_pending = true
 				_ad_after_goal = false
 		"ot_start":
 			Sfx.play("buzzer", -2.0)
-			_set_banner("SUDDEN DEATH OVERTIME", Color("ff9c5c"), 2.2)
+			_set_banner("OVERTIME", Palette.ACCENT, 2.2, MatchHud.PRI_PENALTY)
+			_set_sub("Sudden death: next goal wins.", 3.0)
 		"match_over":
 			_over = true
 			Sfx.play("buzzer", -2.0)
-			var txt := "TIE GAME"
-			if e.winner >= 0:
-				if mode == Mode.ONLINE:
-					txt = "YOU WIN!" if e.winner == my_team else "YOU LOSE"
-				else:
-					txt = "YOU WIN!" if e.winner == 0 else "BOTS WIN!"
-			_set_banner(txt, Color("ffd85c"), 6.0)
+			_show_results(e.winner)
 			CrazySDK.set_gameplay(false)
 			if e.winner >= 0 and e.winner == my_team:
 				CrazySDK.happytime()
@@ -365,35 +494,42 @@ func _handle_event(e: Dictionary) -> void:
 			Sfx.play("hit", -8.0, 0.7)
 		"clear":
 			Sfx.play("pass", -4.0, 0.8)
-		"restart", "start":
-			_snaps.clear()
-			_snap_time_offset = INF
-			_ghost = null
-			_over = false
-			CrazySDK.set_gameplay(true)
-			_set_banner("MATCH START", Color.WHITE, 1.4)
-			Sfx.play("drop")
-		"opponent_left":
-			pass
 
 func _set_sub(txt: String, t: float) -> void:
-	_sub = txt
-	_sub_t = t
+	if overlays.has_screen():
+		return
+	hud.show_notice(txt, t)
 
-func _set_banner(txt: String, col: Color, t: float) -> void:
-	_banner = txt
-	_banner_t = t
-	_banner_col = col
+func _set_banner(txt: String, col: Color, t: float, pri: int = MatchHud.PRI_PLAY) -> void:
+	if overlays.has_screen():
+		return
+	hud.show_banner(txt, col, t, pri)
+
+## "YOU" / "TEAMMATE" / "BOTS" / "RIVAL" for the goal banner's second line.
+func _scorer_line(e: Dictionary) -> String:
+	var team: int = e.get("team", 0)
+	var slot: int = e.get("slot", -1)
+	if team != my_team:
+		return "BOTS SCORE" if mode == Mode.LOCAL else "RIVAL SCORES"
+	if mode == Mode.LOCAL and slot == _human_slot:
+		return "YOU SCORE"
+	if mode == Mode.ONLINE and slot >= 0 and slot == sim.active[my_team]:
+		return "YOU SCORE"
+	return "TEAMMATE SCORES"
 
 # ---------------- online snapshots ----------------
 
 func _on_snapshot(snap: Dictionary) -> void:
-	# Ignore snapshots from an incompatible server contract.
-	if snap.get("v", 0) != 1:
+	# Ignore snapshots from an incompatible server contract, and say so.
+	if snap.get("v", 0) != Sim.SNAPSHOT_VERSION:
+		if not _version_mismatch:
+			_version_mismatch = true
+			hud.show_status("VERSION MISMATCH", "The game and server are on different versions. Try reloading.")
 		return
 	if _snap_time_offset == INF:
 		# The server stamps snapshots with ITS uptime; align it with ours once.
 		_snap_time_offset = snap.t - _local_time
+		hud.clear_status()
 	_snaps.append(snap)
 	while _snaps.size() > 20:
 		_snaps.pop_front()
@@ -468,6 +604,7 @@ func _render_state() -> Dictionary:
 			else:
 				_ghost.pos += err * 0.2  # small drift: ease out over frames
 			pos = _ghost.pos
+			sim.players[i].pushing = _ghost.pushing
 		var p: Sim.Player = sim.players[i]
 		p.pos = pos
 		p.in_box = a.boxed[i] if i < a.boxed.size() else p.in_box
@@ -486,10 +623,10 @@ func _draw() -> void:
 		return
 	var st := _render_state()
 	var shake := Vector2.ZERO
-	if _shake > 0.0:
+	if _shake > 0.0 and Settings.screen_shake:
 		shake = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 8.0 * _shake
 	_draw_rink()
-	var hs: int = sim.active[my_team]
+	var hs: int = -1 if attract else sim.active[my_team]
 	for item in st.players:
 		var pos: Vector2 = item[0]
 		var p: Sim.Player = item[1]
@@ -499,13 +636,25 @@ func _draw() -> void:
 	if not _draw_faceoff(st.puck):
 		_draw_puck(st.puck, st.players)
 	if _flash > 0.0:
-		draw_rect(Rect2(Vector2(-1050, -560), Vector2(2100, 1120)), Color(1, 1, 1, 0.35 * _flash))
-	# shake by offsetting? Node2D has no offset in _draw; apply via position
-	position = Vector2(VIEW_W / 2.0, VIEW_H / 2.0 + 10.0) + shake
+		var vr := _world_view_rect()
+		draw_rect(vr, Color(_flash_col, 0.22 * _flash))
+	# shake moves the whole view node
+	position = _base_pos + shake
+
+func _world_view_rect() -> Rect2:
+	var inv := get_global_transform().affine_inverse()
+	var vs := get_viewport_rect().size
+	var a: Vector2 = inv * Vector2.ZERO
+	var b: Vector2 = inv * vs
+	return Rect2(a, b - a)
 
 func _draw_rink() -> void:
 	var hw := Sim.HALF_X + 26.0
 	var hh := Sim.HALF_Y + 26.0
+	# arena: stands fading out from the boards
+	for k in 6:
+		var grow := 30.0 + k * 34.0
+		draw_colored_polygon(_round_rect_points(hw + grow, hh + grow, Sim.CORNER + 26.0 + grow), Color(Palette.SURFACE, 0.16))
 	# boards (outer)
 	draw_colored_polygon(_round_rect_points(hw, hh, Sim.CORNER + 26.0), BOARDS)
 	# ice
@@ -582,7 +731,15 @@ func _draw_player(pos: Vector2, p: Sim.Player, controlled: bool, charge: float) 
 		var to_puck: Vector2 = sim.puck.pos - pos
 		if to_puck.length() > 1.0:
 			want = to_puck.angle()
+	var prev_angle: float = a.angle
 	a.angle = lerp_angle(a.angle, want, 0.35 if mode == Mode.LOCAL else 0.2)
+	# Carve lean: tilt into the turn, scaled by how fast the skater is turning
+	# and how fast they are going (slow pivots don't lean).
+	var turn := wrapf(a.angle - prev_angle, -PI, PI)
+	var lean_target := clampf(turn * 5.0, -0.4, 0.4) * minf(a.speed / 320.0, 1.0)
+	a.lean = lerpf(a.lean, lean_target, 0.22)
+	_update_spray(pos, p, a, dt)
+	_draw_spray(pos, a)
 	# pick the pose
 	var frame: int = F.GLIDE
 	var row := 0
@@ -601,7 +758,9 @@ func _draw_player(pos: Vector2, p: Sim.Player, controlled: bool, charge: float) 
 		frame = F.FOLLOW
 	elif charge > 0.0 or p.charge > 0.0 or p.ai_hold_shoot > 0.0:
 		frame = F.WINDUP
-	elif a.speed > 45.0:
+	elif a.speed > 45.0 and (p.pushing or (mode == Mode.ONLINE and not controlled)):
+		# Only stride while the skates are actually digging in; a released
+		# stick GLIDES across the ice instead of running on the spot.
 		frame = STRIDE[int(a.stride) % 4]
 	if p.check_t > 0.0 or a.check > 0.0:
 		# motion streak
@@ -610,7 +769,7 @@ func _draw_player(pos: Vector2, p: Sim.Player, controlled: bool, charge: float) 
 	# soft shadow on the ice
 	draw_set_transform(pos + Vector2(3, 5), 0.0, Vector2(1.0, 0.8))
 	draw_circle(Vector2.ZERO, r + 2.0, Color(0.05, 0.1, 0.18, 0.18))
-	draw_set_transform(pos, a.angle, Vector2(SPRITE_SCALE, SPRITE_SCALE))
+	draw_set_transform(pos, a.angle + a.lean * 0.6, Vector2(SPRITE_SCALE, SPRITE_SCALE))
 	var src := Rect2(frame * FRAME_PX, row * FRAME_PX, FRAME_PX, FRAME_PX)
 	var tint := Color(1, 1, 1, 0.6) if (mode == Mode.LOCAL and p.stun > 0.0 and frame != F.DOWN) else Color.WHITE
 	draw_texture_rect_region(SHEETS[p.team], Rect2(-FRAME_PX / 2.0, -FRAME_PX / 2.0, FRAME_PX, FRAME_PX), src, tint)
@@ -631,18 +790,31 @@ func _draw_player(pos: Vector2, p: Sim.Player, controlled: bool, charge: float) 
 		if charge > 0.0:
 			draw_arc(pos, r + 14.0, -PI * 0.5, -PI * 0.5 + TAU * charge, 32, Color("ffd85c"), 6.0)
 
-func _draw_boxed(p: Sim.Player) -> void:
-	var pos := sim.box_pos(p.team)
-	draw_circle(pos, Sim.SKATER_R, Color(TEAM_COLORS[p.team], 0.35))
-	var f := ThemeDB.fallback_font
-	draw_string(f, pos + Vector2(-40, -34), "%d s" % int(ceil(maxf(0.0, _penalty_left(p)))), HORIZONTAL_ALIGNMENT_CENTER, 80, 18, Color.WHITE)
-	draw_string(f, pos + Vector2(-40, 50), "PENALTY BOX", HORIZONTAL_ALIGNMENT_CENTER, 80, 13, Color(1, 1, 1, 0.7))
+## Ice spray: hard pushes and hard carves kick up snow behind the skates.
+func _update_spray(pos: Vector2, p: Sim.Player, a: Dictionary, dt: float) -> void:
+	var puffs: Array = a.puffs
+	for puff in puffs:
+		puff.life -= dt
+		puff.pos += puff.vel * dt
+		puff.vel *= 0.92
+	var carving: bool = absf(a.lean) > 0.18 and a.speed > 180.0
+	var pushing: bool = a.speed > 140.0 and (p.pushing or (mode == Mode.ONLINE and not (p.slot == _human_slot)))
+	if carving or pushing:
+		var back := -Vector2.from_angle(a.angle)
+		var side := back.orthogonal() * (1.0 if fmod(_local_time * 22.0 + float(p.slot) * 1.7, 2.0) < 1.0 else -1.0)
+		puffs.append({"pos": pos + back * (Sim.SKATER_R * 0.9) + side * 7.0,
+			"vel": back * (a.speed * 0.12) + Vector2(randf_range(-12, 12), randf_range(-12, 12)),
+			"life": 0.4})
+	if puffs.size() > 16:
+		puffs = puffs.slice(puffs.size() - 16)
+	a.puffs = puffs
 
-func _penalty_left(p: Sim.Player) -> float:
-	for pen in sim.penalties:
-		if pen.slot == p.slot:
-			return pen.time_left
-	return 0.0
+func _draw_spray(pos: Vector2, a: Dictionary) -> void:
+	for puff in a.puffs:
+		if puff.life <= 0.0:
+			continue
+		var t: float = puff.life / 0.4
+		draw_circle(puff.pos, 2.5 + 3.5 * (1.0 - t), Color(1, 1, 1, 0.5 * t))
 
 func _draw_puck(pos: Vector2, players: Array) -> void:
 	var carried := false
@@ -653,6 +825,7 @@ func _draw_puck(pos: Vector2, players: Array) -> void:
 	draw_circle(pos + Vector2(1.5, 1.5), Sim.PUCK_R, Color(0, 0, 0, 0.25))
 	draw_circle(pos, Sim.PUCK_R, Color("111111"))
 	draw_circle(pos + Vector2(-2.5, -2.5), Sim.PUCK_R * 0.3, Color(1, 1, 1, 0.6 if carried else 0.85))
+
 
 ## Faceoff: the ref holds the puck over the dot, a ring closes in during SET,
 ## and flashes when the puck hits the ice. Returns true if it drew the puck.
@@ -676,167 +849,135 @@ func _draw_faceoff(puck_pos: Vector2) -> bool:
 
 # ---------------- HUD ----------------
 
-var lbl_score: Label
-var lbl_clock: Label
-var lbl_period: Label
-var banner: Label
-var lbl_hint: Label
-var lbl_draw: Label
-var lbl_menu: Label
-var _draw_msg := ""
-var _draw_msg_t := 0.0
-var _draw_msg_col := Color.WHITE
-var _draws_won := 0        # stop explaining the faceoff once the player has the hang of it
-var sub_label: Label
-var pp_label: Label
-
-func _build_hud() -> void:
-	var f := ThemeDB.fallback_font
-	lbl_score = _mk_label(Vector2(0, 6), 44, Color.WHITE)
-	lbl_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_score.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	lbl_clock = _mk_label(Vector2(0, 56), 26, Color("ffd85c"))
-	lbl_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_clock.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	lbl_period = _mk_label(Vector2(10, 10), 20, Color(1, 1, 1, 0.85))
-	pp_label = _mk_label(Vector2(0, 92), 18, Color("ff9c5c"), true)
-	pp_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pp_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	banner = _mk_label(Vector2(0, 250), 64, Color.WHITE)
-	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	banner.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	sub_label = _mk_label(Vector2(0, 335), 22, Color.WHITE, true)
-	sub_label.size.y = 70
-	sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub_label.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	lbl_draw = _mk_label(Vector2(0, 452), 24, Color.WHITE, true)
-	lbl_draw.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	# Controls are taught on the menu; in play this line only appears when the
-	# match is over (rematch prompt), so the bottom of the screen stays still.
-	lbl_hint = _mk_label(Vector2(0, 676), 20, Color(1, 1, 1, 0.85), true)
-	lbl_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl_hint.text = ""
-	if not CrazySDK.wants_touch_controls():
-		lbl_menu = _mk_label(Vector2(VIEW_W - 170, 12), 16, Color(1, 1, 1, 0.45), true)
-		lbl_menu.size.x = 160
-		lbl_menu.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		lbl_menu.text = "M  menu"
-	_build_touch()
-
-## body = true uses the condensed text face for sentences; headings use Russo One.
-func _mk_label(pos: Vector2, size: int, col: Color, body := false) -> Label:
-	var l := Label.new()
-	var ls := LabelSettings.new()
-	ls.font = BODY_FONT if body else HUD_FONT
-	ls.font_size = size + (4 if body else 0)
-	ls.font_color = col
-	ls.outline_size = 8
-	ls.outline_color = Color(0, 0, 0, 0.85)
-	l.label_settings = ls
-	l.position = pos
-	l.size = Vector2(VIEW_W, size + 18)
-	hud_layer.add_child(l)
-	return l
-
+## Push the current match state into the HUD (it ignores unchanged values).
 func _update_hud() -> void:
 	if sim == null:
 		return
-	var names := ["YOU", "BOTS"] if mode == Mode.LOCAL else (["YOU", "THEM"] if my_team == 0 else ["THEM", "YOU"])
-	lbl_score.text = "%s   %d  :  %d   %s" % [names[0], sim.score[0], sim.score[1], names[1]]
-	var t := int(ceil(sim.clock))
-	lbl_clock.text = "%d:%02d" % [t / 60, t % 60]
-	if sim.overtime:
-		lbl_period.text = "OVERTIME — next goal wins"
-	else:
-		lbl_period.text = "PERIOD %d / 3" % sim.period
-	var pp := ""
-	for pen in sim.penalties:
-		var mine: bool = pen.team == my_team
-		pp += "%s  %ds    " % ["PENALTY KILL — you're a skater down" if mine else "POWER PLAY — they're a skater down", int(ceil(pen.time_left))]
-	pp_label.text = pp
-	banner.text = _banner if _banner_t > 0.0 else ""
-	sub_label.text = _sub if _sub_t > 0.0 else ""
-	lbl_hint.text = _end_hint()
-	banner.label_settings.font_color = _banner_col
-	if sim.phase == Sim.Phase.FACEOFF_WAIT and _banner_t <= 0.0:
+	hud.set_score(sim.score[0], sim.score[1])
+	hud.set_clock(sim.period, sim.overtime, sim.clock)
+	hud.set_penalties(sim.penalties, my_team, _human_slot if mode == Mode.LOCAL else sim.active[my_team])
+	hud.set_in_play(not sim.match_over)
+	hud.set_hint("" if overlays.has_screen() else _context_hint())
+	if sim.phase == Sim.Phase.FACEOFF_WAIT and not sim.match_over and not overlays.has_screen():
 		var setting: bool = sim.phase_t <= Sim.FACEOFF_SET
-		banner.text = "SET" if setting else "FACEOFF"
-		banner.label_settings.font_color = DRAW_GOLD if setting else Color.WHITE
-	_update_draw_label()
-
-func _update_draw_label() -> void:
-	if _draw_msg_t > 0.0:
-		lbl_draw.text = _draw_msg
-		lbl_draw.label_settings.font_color = _draw_msg_col
-	elif sim.phase == Sim.Phase.FACEOFF_WAIT and _draws_won < 2 and not sim.match_over:
-		var key := "SHOOT" if CrazySDK.wants_touch_controls() else "SPACE"
-		lbl_draw.text = "Tap %s the moment the puck drops to win the draw" % key
-		lbl_draw.label_settings.font_color = Color(1, 1, 1, 0.9)
+		hud.show_faceoff("SET" if setting else "FACEOFF", DRAW_GOLD if setting else Palette.TEXT, setting)
 	else:
-		lbl_draw.text = ""
+		hud.hide_faceoff()
 
-func _set_draw_msg(txt: String, col: Color, t: float) -> void:
+func _set_draw_msg(txt: String, t: float) -> void:
 	_draw_msg = txt
-	_draw_msg_col = col
 	_draw_msg_t = t
 
-## Shown only once the match is over.
-func _end_hint() -> String:
-	if not sim.match_over:
+## What the two main buttons do right now, in the active device's words.
+func _context_hint() -> String:
+	if sim.match_over:
 		return ""
-	if CrazySDK.wants_touch_controls():
-		return "Tap PASS for a %s" % ("rematch vote" if mode == Mode.ONLINE else "rematch")
-	return "Press E for a %s, or M for the menu" % ("rematch vote" if mode == Mode.ONLINE else "rematch")
+	var me: int = sim.active[my_team]
+	if me < 0:
+		return ""
+	var pad := _last_device == "pad"
+	var touch := _last_device == "touch"
+	var k_shoot := "A" if pad else ("SHOOT" if touch else "SPACE")
+	var k_pass := "B" if pad else ("PASS" if touch else "E")
+	var k_check := "X" if pad else ("CHECK" if touch else "SPACE")
+	var k_switch := "Y" if pad else ("SWITCH" if touch else "E")
+	if _draw_msg_t > 0.0:
+		return _draw_msg
+	if sim.phase == Sim.Phase.FACEOFF_WAIT and _draws_won < 2:
+		return "Tap %s the moment the puck drops to win the draw" % k_shoot
+	var p: Sim.Player = sim.players[me]
+	var mate := sim.teammate_of(p)
+	if sim.puck.carrier == me:
+		return "%s  hold to charge a shot      %s  pass" % [k_shoot, k_pass]
+	if sim.puck.carrier == mate.slot:
+		return "%s  call for the pass      skate to get open" % k_pass
+	var opp_has := sim.puck.carrier >= 0 and sim.players[sim.puck.carrier].team != my_team \
+		and not sim.players[sim.puck.carrier].is_goalie
+	if opp_has:
+		return "%s  check the puck carrier      %s  switch skater" % [k_check, k_switch]
+	return "skate onto the loose puck      %s  switch skater" % k_switch
 
-# ---------------- touch ----------------
+# ---------------- results / pause ----------------
+
+func _show_results(winner: int) -> void:
+	hud.clear_messages()
+	overlays.clear()
+	get_tree().paused = false
+	var title := "TIE GAME"
+	var col := Palette.TEXT
+	if winner >= 0:
+		var won := winner == my_team
+		title = "YOU WIN!" if won else "YOU LOSE"
+		col = Palette.ACCENT if won else Palette.TEXT_DIM
+	_results = overlays.push(ResultsScreen, {
+		"title": title, "color": col, "names": _team_names(),
+		"score": [sim.score[0], sim.score[1]], "my_team": my_team,
+		"online": mode == Mode.ONLINE,
+	})
+	_results.rematch.connect(_rematch)
+	_results.menu.connect(_to_menu)
+
+func _open_pause() -> void:
+	if sim == null or sim.match_over or overlays.has_screen() or CrazySDK.ad_in_progress:
+		return
+	hud.clear_messages()
+	if mode == Mode.LOCAL:
+		get_tree().paused = true
+	var ps: UiScreen = overlays.push(PauseScreen, {"online": mode == Mode.ONLINE})
+	ps.resume.connect(_close_pause)
+	ps.restart.connect(func():
+		overlays.clear()
+		_restart_local())
+	ps.quit.connect(_to_menu)
+	if not overlays.emptied.is_connected(_on_overlays_emptied):
+		overlays.emptied.connect(_on_overlays_emptied)
+
+func _close_pause() -> void:
+	overlays.clear()
+
+func _on_overlays_emptied() -> void:
+	if _results == null:
+		get_tree().paused = false
+	_release_touch()
+
+func _release_touch() -> void:
+	player_input.touch_shoot = false
+	player_input.touch_pass = false
+	player_input.touch_check = false
+	player_input.touch_switch = false
+
+func _on_touch_action(action: String, down: bool) -> void:
+	_last_device = "touch"
+	match action:
+		"shoot": player_input.touch_shoot = down
+		"pass":
+			player_input.touch_pass = down
+			if down and sim != null and sim.match_over and _results != null:
+				_rematch()
+		"check": player_input.touch_check = down
+		"switch": player_input.touch_switch = down
+
+# ---------------- input ----------------
 
 var _touch_ids := {}
 var _stick_origin := Vector2.ZERO
 var _stick_vec := Vector2.ZERO
+var _last_device := "kb"         # kb / pad / touch: picks the hint wording
 
-func _build_touch() -> void:
-	# Simple on-screen buttons; visible only on phones and tablets (CrazyGames
-	# device type when the SDK is present, touch support otherwise).
-	if not CrazySDK.wants_touch_controls():
-		return
-	var menu := Button.new()
-	menu.text = "MENU"
-	menu.position = Vector2(1160, 8)
-	menu.size = Vector2(100, 48)
-	menu.pressed.connect(_to_menu)
-	hud_layer.add_child(menu)
-	var defs := [
-		["SHOOT", Vector2(1080, 560), Color("ffd85c")],
-		["PASS", Vector2(960, 620), Color("7fd65c")],
-		["CHECK", Vector2(1160, 640), Color("e2622f")],
-		["SWITCH", Vector2(860, 540), Color("7fb0ff")],
-	]
-	for d in defs:
-		var b := Button.new()
-		b.text = d[0]
-		b.position = d[1] - Vector2(44, 28)
-		b.size = Vector2(88, 56)
-		var key: String = d[0]
-		b.button_down.connect(func():
-			if key == "SHOOT": player_input.touch_shoot = true
-			elif key == "PASS":
-				player_input.touch_pass = true
-				if sim != null and sim.match_over: _rematch()
-			elif key == "CHECK": player_input.touch_check = true
-			elif key == "SWITCH": player_input.touch_switch = true)
-		b.button_up.connect(func():
-			if key == "SHOOT": player_input.touch_shoot = false
-			elif key == "PASS": player_input.touch_pass = false
-			elif key == "CHECK": player_input.touch_check = false
-			elif key == "SWITCH": player_input.touch_switch = false)
-		hud_layer.add_child(b)
+func _input(event: InputEvent) -> void:
+	if event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.4):
+		_last_device = "pad"
+	elif event is InputEventKey or event is InputEventMouseButton:
+		_last_device = "kb"
+	elif event is InputEventScreenTouch:
+		_last_device = "touch"
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		player_input.mouse_moved(_to_world(event.position))
-	# touch stick: left half drag
+	# touch stick: drag anywhere on the left half
 	if event is InputEventScreenTouch:
-		if event.pressed and event.position.x < VIEW_W * 0.5:
+		if event.pressed and event.position.x < get_viewport_rect().size.x * 0.5:
 			_touch_ids[event.index] = true
 			_stick_origin = event.position
 			_stick_vec = Vector2.ZERO
@@ -848,20 +989,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		var v: Vector2 = (event.position - _stick_origin) / 90.0
 		_stick_vec = v.limit_length(1.0)
 		player_input.touch_move = _stick_vec
-	# Back to menu. M works everywhere; Esc also exits browser fullscreen, so
-	# it can't be the only way out on CrazyGames.
-	if event.is_action_pressed("ui_cancel") \
-		or (event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_M):
-		_to_menu()
+	# Pause / menu. Esc, M and Start all open it; while it is open the screen
+	# stack handles Esc (back = resume), and M / Start close it again.
+	if event.is_action_pressed("pause") and not event.is_echo():
+		if overlays.has_screen():
+			if overlays.top() != _results and overlays.size_() == 1:
+				get_viewport().set_input_as_handled()
+				_close_pause()
+		else:
+			get_viewport().set_input_as_handled()
+			_open_pause()
 
 func _to_menu() -> void:
 	if CrazySDK.ad_in_progress:
 		return
+	if mode == Mode.ONLINE and net != null:
+		net.leave()
 	CrazySDK.set_gameplay(false)
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
-
+	Router.goto("res://scenes/main.tscn")
 
 func _to_world(screen: Vector2) -> Vector2:
-	# view node sits centered with scale 0.67; invert
-	var scale := 0.67
-	return (screen - Vector2(VIEW_W / 2.0, VIEW_H / 2.0 + 10.0)) / scale
+	return get_global_transform().affine_inverse() * screen

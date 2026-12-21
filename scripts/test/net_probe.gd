@@ -67,7 +67,7 @@ func _on_opp(state: String) -> void:
 func _on_snap(s: Dictionary) -> void:
 	snaps += 1
 	# v1 contract: flat players (6 slots x [x,y]), per-team charges.
-	if s.get("v", 0) != 1 or s.players.size() != 12 or s.get("charges", []).size() != 2:
+	if s.get("v", 0) != Sim.SNAPSHOT_VERSION or s.players.size() != 12 or s.get("charges", []).size() != 2:
 		bad_snaps += 1
 
 func _process(_d: float) -> bool:

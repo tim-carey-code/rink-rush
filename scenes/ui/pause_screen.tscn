@@ -1,0 +1,87 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/screens/pause_screen.gd" id="1"]
+
+[node name="PauseScreen" type="Control"]
+process_mode = 3
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1")
+default_focus = NodePath("Content/Card/Box/Resume")
+dim_below = true
+handles_back = true
+
+[node name="Content" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Card" type="PanelContainer" parent="Content"]
+custom_minimum_size = Vector2(400, 0)
+layout_mode = 2
+theme_type_variation = &"Card"
+
+[node name="Box" type="VBoxContainer" parent="Content/Card"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="Title" type="Label" parent="Content/Card/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HeadingLabel"
+text = "PAUSED"
+
+[node name="Note" type="Label" parent="Content/Card/Box"]
+unique_name_in_owner = true
+visible = false
+custom_minimum_size = Vector2(336, 0)
+layout_mode = 2
+theme_type_variation = &"CaptionLabel"
+text = "Online matches keep playing while this menu is open."
+autowrap_mode = 3
+
+[node name="Gap" type="Control" parent="Content/Card/Box"]
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
+
+[node name="Resume" type="Button" parent="Content/Card/Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 60)
+layout_mode = 2
+theme_type_variation = &"PrimaryButton"
+text = "RESUME"
+
+[node name="Restart" type="Button" parent="Content/Card/Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_type_variation = &"SecondaryButton"
+text = "RESTART"
+
+[node name="HowTo" type="Button" parent="Content/Card/Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_type_variation = &"SecondaryButton"
+text = "HOW TO PLAY"
+
+[node name="Settings" type="Button" parent="Content/Card/Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_type_variation = &"SecondaryButton"
+text = "SETTINGS"
+
+[node name="Quit" type="Button" parent="Content/Card/Box"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 52)
+layout_mode = 2
+theme_type_variation = &"DangerButton"
+text = "QUIT TO MENU"
